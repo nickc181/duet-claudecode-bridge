@@ -8,6 +8,12 @@ model = "opus"
 timeout_secs = 1800                    # one read-mode job or turn may run this long
 work_timeout_secs = 3600               # one work-mode turn may run this long
 max_parallel = 2                       # how many sessions and jobs run at the same time
+# max_work_parallel = 2                # of those, how many may be work turns
+# repo_work_max = 3                    # work turns at once in one repo, over all its worktrees (one per checkout)
+# work_min_free_pct = 15               # macOS: no new work turn starts below this free-memory percentage (0 = off)
+# auto_worktree_repos = ["~/code/my-project"] # repos where a session gets its own worktree when the main checkout is held
+# lanes_dir = "~/duet-worktrees"        # where those automatic worktrees go
+# timezone = "UTC"                     # IANA zone for continue mode's quiet hours and daily cap (or env DUET_BRIDGE_TZ)
 poll_secs = 30                         # how often serve asks the Worker for work when idle (3 used most of the free daily Durable Objects reads)
 max_jobs_per_run = 3                   # only for `duet-bridge.py poll`: jobs taken per check
 bg_idle_hours = 8                      # a quiet session is closed and leaves `claude agents` after this long (about 300 MB each while open)
@@ -24,11 +30,25 @@ allowed_tools = ["Read", "Glob", "Grep"]
 # Work mode. A session started with mode "work" uses your normal Claude Code setup (your MCP servers,
 # settings and hooks) with --permission-mode auto. List tools here that work mode must never use.
 # work_denied_tools = ["WebFetch"]
+# [work_default]: one work profile for EVERY workspace in [workspaces], a new one included (keys: allowed_tools,
+# denied_tools, rules, env, work_rules, relayed_approval). With it, every workspace may run work mode; without it,
+# none. work_workspaces, if set, still limits that ("*" = all). The Worker has its own switch,
+# WORK_WORKSPACES in worker/wrangler.jsonc ("*" = every name in WORKSPACES); keep them in step.
+# [workspace_work_overrides.<ws>]: a special case. A profile key it sets REPLACES the default's; denied_tools_drop
+# removes named default entries; denied_tools_add / allowed_tools_add append. work_denied_tools is always added on top.
+# Full example (tested): tests/work_overrides.toml.
+# work_workspaces = ["example"]
+# [work_default]
+# denied_tools = ["Bash(sudo *)"]
+# rules = "Pull with --ff-only."
+# [workspace_work_overrides.example]
+# denied_tools_drop = ["Bash(sudo *)"]
+# denied_tools_add = ["Bash(rm -rf *)"]
 
 # Names a Duet job or session may give, and the folder each one runs in.
 # The names must match WORKSPACES in worker/wrangler.jsonc.
 [workspaces]
-default = "~/Documents"
+example = "~/code/my-project"
 
 # Read mode only. The ONLY MCP servers a read-mode run loads (--strict-mcp-config). Leave out anything that can send or write.
 # A local server:

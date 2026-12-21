@@ -4,7 +4,8 @@
 #   ./install.sh uninstall  stop and remove
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-LABEL="com.duet-bridge.serve"
+# launchd label: set DUET_BRIDGE_LABEL to use your own (reverse-DNS, e.g. com.yourname.duet-bridge).
+LABEL="${DUET_BRIDGE_LABEL:-com.example.duet-bridge}"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 if [ "${1:-}" = "uninstall" ]; then
@@ -58,13 +59,6 @@ launchctl unload "$PLIST" 2>/dev/null || true
 launchctl load -w "$PLIST"
 echo "✔ $LABEL is running (duet-bridge.py serve). Log: ~/Library/Logs/duet-bridge.log"
 echo "  Pause it: touch $HERE/duet-bridge.OFF    Resume: rm $HERE/duet-bridge.OFF"
-# The old 5-minute poll job from v1, if it is still installed.
-OLD="$HOME/Library/LaunchAgents/com.duet-bridge.poll.plist"
-if [ -f "$OLD" ]; then
-  launchctl unload -w "$OLD" 2>/dev/null || true
-  rm -f "$OLD"
-  echo "✔ Removed the old v1 job com.duet-bridge.poll"
-fi
 # duet-code on your PATH, so you can type it in place of `claude`.
 if [ -d "$HOME/.local/bin" ]; then
   ln -sf "$HERE/duet-code" "$HOME/.local/bin/duet-code"

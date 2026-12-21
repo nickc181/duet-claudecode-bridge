@@ -1,0 +1,201 @@
+# Example work profiles: copy the parts you want into mac/config.toml. The tests load this file
+# (tests/test_work_workspaces.py, test_default_profile.py, test_work_guards.py, test_sandboxed_profile.py), so the
+# example and the tested text match.
+#
+# How it works (mac/bridge_common.py work_profile):
+# - [work_default] is the work profile of EVERY workspace in [workspaces], including one added later. With
+#   [work_default] present and work_workspaces unset, every workspace may run work mode (work_workspaces, if set,
+#   still limits it; "*" means all).
+# - [workspace_work_overrides.<ws>] is a special case. Any profile key it sets (allowed_tools, denied_tools, rules,
+#   env, work_rules, relayed_approval, relayed_approval_channels) REPLACES the default's. Then denied_tools_drop removes the named default
+#   entries, and denied_tools_add / allowed_tools_add append. work_denied_tools (global) is always added on top.
+
+[work_default]
+denied_tools = [
+  # ~/Library (keychains live there) and .env files: no edits or new files
+  "Edit(~/Library/**)", "Edit(**/.env)", "Edit(**/.env.*)",
+  "Write(~/Library/**)", "Write(**/.env)", "Write(**/.env.*)",
+  # sensitive dotfiles only: credentials, shell start-up files, Claude Code's own settings/hooks/agents/commands/skills.
+  # (Not all of ~/.*: job scratch files in ~/.claude/jobs/*/tmp and memory in ~/.claude/projects/*/memory stay writable.)
+  "Edit(~/.ssh/**)", "Edit(~/.aws/**)", "Edit(~/.gnupg/**)", "Edit(~/.config/gh/**)",
+  "Edit(~/.gitconfig)", "Edit(~/.git-credentials)", "Edit(~/.netrc)", "Edit(~/.npmrc)",
+  "Edit(~/.zshrc)", "Edit(~/.zprofile)", "Edit(~/.zshenv)", "Edit(~/.bashrc)", "Edit(~/.bash_profile)", "Edit(~/.profile)",
+  "Edit(~/.claude.json)", "Edit(~/.claude/settings*.json)", "Edit(~/.claude/hooks/**)", "Edit(~/.claude/agents/**)",
+  "Edit(~/.claude/commands/**)", "Edit(~/.claude/skills/**)",
+  "Write(~/.ssh/**)", "Write(~/.aws/**)", "Write(~/.gnupg/**)", "Write(~/.config/gh/**)",
+  "Write(~/.gitconfig)", "Write(~/.git-credentials)", "Write(~/.netrc)", "Write(~/.npmrc)",
+  "Write(~/.zshrc)", "Write(~/.zprofile)", "Write(~/.zshenv)", "Write(~/.bashrc)", "Write(~/.bash_profile)", "Write(~/.profile)",
+  "Write(~/.claude.json)", "Write(~/.claude/settings*.json)", "Write(~/.claude/hooks/**)", "Write(~/.claude/agents/**)",
+  "Write(~/.claude/commands/**)", "Write(~/.claude/skills/**)",
+  # keychains: no reads of the files, no security CLI
+  "Read(~/Library/Keychains/**)", "Bash(security *)",
+  # history rewrites and destructive git. Refspec force push (+ref) and delete (:ref) need a space before + or :,
+  # so HEAD:branch and URLs (https:, git@host:) still push.
+  "Bash(git*push*--force*)", "Bash(git*push -f*)", "Bash(git*push* -f*)",
+  "Bash(git*push* +*)", "Bash(git*push*--delete*)", "Bash(git*push* -d*)", "Bash(git*push* :*)",
+  "Bash(git*reset*--hard*)", "Bash(git clean*)", "Bash(git -C * clean*)",
+  "Bash(sudo)", "Bash(sudo *)",
+  # push/PR allowlist guards. Leading * also catches /usr/bin/git, git -C dir, /opt/homebrew/bin/gh.
+  "Bash(*git*push*--force*)", "Bash(*git*push* -f*)", "Bash(*git*push* -uf*)", "Bash(*git*push* +*)",
+  # nothing whose destination is main. A space, colon or quote must sit right before "main" and nothing but the end or
+  # a space after it, so feat/main, main-fix and fix:mainline still push; a branch named exactly "main" never does.
+  "Bash(*git*push* main)", "Bash(*git*push* main *)", "Bash(*git*push*:main)", "Bash(*git*push*:main *)",
+  "Bash(*git*push*refs/heads/main)", "Bash(*git*push*refs/heads/main *)",
+  "Bash(*git*push*'main'*)", "Bash(*git*push*\"main\"*)", "Bash(*git*push*'refs/heads/main'*)",
+  # pushes that name no branch (they push the current one, which may be main): name the branch instead
+  "Bash(*git*push)", "Bash(*git*push origin)", "Bash(*git*push -u)", "Bash(*git*push -u origin)",
+  "Bash(*git*push --set-upstream origin)", "Bash(*git*push* HEAD)", "Bash(*git*push* HEAD *)",
+  "Bash(*git*push* @)", "Bash(*git*push* @ *)", "Bash(*git*push*--all*)", "Bash(*git*push*--mirror*)",
+  # remote push mappings that would turn a branch push into a main push
+  "Bash(*git*config*remote.*push*)", "Bash(*git*config*push.default*)",
+  # deleting remote branches (--prune deletes remote branches missing locally)
+  "Bash(*git*push*--delete*)", "Bash(*git*push* -d*)", "Bash(*git*push* :*)", "Bash(*git*push*--prune*)",
+  # merges: only --merge is allowlisted; no admin bypass, no branch delete
+  "Bash(*gh pr merge*--admin*)", "Bash(*gh pr merge*--delete-branch*)", "Bash(*gh pr merge* -d*)",
+  # gh api writes (a way to change main or delete refs without git push): GET only
+  "Bash(*gh api*-X*)", "Bash(*gh api*--method*)", "Bash(*gh api*-f*)", "Bash(*gh api*-F*)",
+  "Bash(*gh api*--input*)", "Bash(*gh api*graphql*)",
+  # hook skips
+  "Bash(*--no-verify*)", "Bash(*git*commit* -n*)", "Bash(*git*commit* -an*)", "Bash(*git*commit* -na*)",
+  "Bash(*git*commit* -nm*)", "Bash(*git*commit* -anm*)",
+  # core.hooksPath: setting, unsetting or overriding it is denied; reading it (git config core.hooksPath) is not
+  "Bash(*-c*ooks*ath*)", "Bash(*-c*OOKS*ATH*)", "Bash(*config*ooks*ath *)", "Bash(*config*OOKS*ATH *)",
+  "Bash(*config*--unset*ooks*ath*)", "Bash(*config*--unset*OOKS*ATH*)", "Bash(*HUSKY=*)", "Bash(*HUSKY_SKIP*)",
+  "Bash(*GIT_CONFIG_*)"]
+# Pushing a branch, opening a PR and merging it with --merge need no approval step. Deny rules above win over these.
+allowed_tools = [
+  "Bash(git push origin *)", "Bash(git push -u origin *)", "Bash(git push --set-upstream origin *)",
+  "Bash(gh pr create)", "Bash(gh pr create *)", "Bash(/opt/homebrew/bin/gh pr create)", "Bash(/opt/homebrew/bin/gh pr create *)",
+  "Bash(gh pr merge * --merge)", "Bash(gh pr merge * --merge *)",
+  "Bash(/opt/homebrew/bin/gh pr merge * --merge)", "Bash(/opt/homebrew/bin/gh pr merge * --merge *)"]
+# gh often lives in /opt/homebrew/bin, which the background session's PATH lacks. Add ~/.local/bin etc. as you need.
+env = { PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", GH_PROMPT_DISABLED = "1", GIT_TERMINAL_PROMPT = "0" }
+relayed_approval = true
+work_rules = """You may edit files and run commands to do the work. Before you change code in a git repository, start a new git worktree
+for it and work there. In this workspace the user allows these when Duet's task asks for them, with no further approval:
+push a branch other than main to origin, naming the branch (git push [-u] origin <branch>, never bare git push or HEAD);
+open a pull request (gh pr create); merge a pull request with gh pr merge <number> --merge (never --admin, never
+--delete-branch). The repo's pre-push gate must pass first. Never push directly to main, never force-push, never use
+--no-verify or any other way to skip git hooks, and never delete a remote branch or anything you did not create in this
+session. Any other step that is irreversible or reaches outside this Mac: stop and tell Duet what the user must approve."""
+rules = """Workspace rules for this work session:
+- Work only inside this workspace's git repository (and worktrees of it). Do not edit files in any other folder.
+- Never force-push, never rewrite published history (no rebase or amend of pushed commits, no reset --hard, no git clean).
+- Pull with fast-forward only (git pull --ff-only) unless Duet tells you otherwise.
+- Never read or print secrets: .env files, keychains, tokens."""
+
+# ---- Special cases ----
+
+# trusted: an example of loosening the default for one workspace you trust more: pushes to main (for a repo where
+# the owner has standing approval to push to main), remote branch deletes, reset --hard recovery, gh api writes, the
+# security CLI, ~/Library (LaunchAgents plists) and .env edits. Everything else in [work_default] still applies.
+[workspace_work_overrides.trusted]
+denied_tools_drop = [
+  # pushes to main
+  "Bash(*git*push* main)", "Bash(*git*push* main *)", "Bash(*git*push*:main)", "Bash(*git*push*:main *)",
+  "Bash(*git*push*refs/heads/main)", "Bash(*git*push*refs/heads/main *)",
+  "Bash(*git*push*'main'*)", "Bash(*git*push*\"main\"*)", "Bash(*git*push*'refs/heads/main'*)",
+  # pushes that name no branch (--all and --mirror stay denied)
+  "Bash(*git*push)", "Bash(*git*push origin)", "Bash(*git*push -u)", "Bash(*git*push -u origin)",
+  "Bash(*git*push --set-upstream origin)", "Bash(*git*push* HEAD)", "Bash(*git*push* HEAD *)",
+  "Bash(*git*push* @)", "Bash(*git*push* @ *)",
+  # deleting a remote branch; --prune stays denied
+  "Bash(git*push*--delete*)", "Bash(git*push* -d*)", "Bash(git*push* :*)",
+  "Bash(*git*push*--delete*)", "Bash(*git*push* -d*)", "Bash(*git*push* :*)",
+  # reset --hard (worktree recovery)
+  "Bash(git*reset*--hard*)",
+  # gh api writes (e.g. branch protection)
+  "Bash(*gh api*-X*)", "Bash(*gh api*--method*)", "Bash(*gh api*-f*)", "Bash(*gh api*-F*)",
+  "Bash(*gh api*--input*)", "Bash(*gh api*graphql*)",
+  # security CLI (keychain items); keychain FILES stay denied below
+  "Bash(security *)",
+  # ~/Library (LaunchAgents plists) and .env files
+  "Edit(~/Library/**)", "Write(~/Library/**)",
+  "Edit(**/.env)", "Edit(**/.env.*)", "Write(**/.env)", "Write(**/.env.*)"]
+# keychain files stay untouchable even with ~/Library open (Read(~/Library/Keychains/**) is kept from the default)
+denied_tools_add = ["Edit(~/Library/Keychains/**)", "Write(~/Library/Keychains/**)"]
+# Homebrew last, so the system's tools win over Homebrew's.
+env = { PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin", GH_PROMPT_DISABLED = "1", GIT_TERMINAL_PROMPT = "0" }
+work_rules = """You may edit files and run commands to do the work. Before you change code in a git repository, start a new git worktree
+for it and work there. In this workspace the user allows these when Duet's task asks for them, with no further approval:
+push a branch other than main to origin, naming the branch (git push [-u] origin <branch>, never bare git push or HEAD);
+open a pull request (gh pr create); merge a pull request with gh pr merge <number> --merge (never --admin, never
+--delete-branch). The repo's pre-push gate must pass first. Never push directly to main, never force-push, never use
+--no-verify or any other way to skip git hooks, and never delete a remote branch or anything you did not create in this
+session. Any other step that is irreversible or reaches outside this Mac: stop and tell Duet what the user must approve.
+One exception to "never push directly to main": ~/code/my-site (GitHub example-org/my-site) has the user's standing
+approval to push to main normally (git push origin main, never forced)."""
+rules = """Workspace rules for this work session:
+- Work in this workspace's repository and, by path, in the user's other local repos under ~/code when the task names
+  them. Follow each repo's own CLAUDE.md.
+- Never force-push, never rewrite published history (no rebase or amend of pushed commits), never git clean.
+  Use git reset --hard only to recover a worktree or local branch you own, never over work you did not make.
+- Pull with fast-forward only (git pull --ff-only) unless Duet tells you otherwise.
+- Never print secrets: use .env values and keychain items without echoing, logging or committing them."""
+
+# sandboxed: an example of tightening the default for one workspace. Everything in [work_default] still applies; this
+# adds denies for production/account actions and for the user's other projects, one allowlisted wrapper that deletes
+# duet/* remote branches only, a tool PATH, relayed approval only from one channel, and its own rules.
+[workspace_work_overrides.sandboxed]
+denied_tools_add = [
+  # GitHub: workflow dispatch, secrets, variables, releases/tags, repo settings; PRs/merges only on the cwd repo
+  "Bash(*gh workflow run*)", "Bash(*gh workflow enable*)", "Bash(*gh workflow disable*)",
+  "Bash(*gh secret set*)", "Bash(*gh secret delete*)", "Bash(*gh secret remove*)",
+  "Bash(*gh variable set*)", "Bash(*gh variable delete*)", "Bash(*gh variable remove*)",
+  "Bash(*gh release create*)", "Bash(*gh release delete*)", "Bash(*gh release edit*)", "Bash(*gh release upload*)",
+  "Bash(*gh repo delete*)", "Bash(*gh repo edit*)", "Bash(*gh repo rename*)", "Bash(*gh repo archive*)",
+  "Bash(*gh pr merge* -R *)", "Bash(*gh pr merge*--repo*)", "Bash(*gh pr create* -R *)", "Bash(*gh pr create*--repo*)",
+  "Bash(*git*push*--tags*)", "Bash(*git*push*--follow-tags*)", "Bash(*git*push*refs/tags/*)", "Bash(*git*push* tag *)",
+  # --force-with-lease is already caught by the default's *git*push*--force*; explicit here so a later edit cannot drop it
+  "Bash(*git*push*--force-with-lease*)", "Bash(*git*push*--force-if-includes*)",
+  # Kubernetes / Helm / Terraform / AWS / Cloudflare / Stripe. Command-position forms (and /path/tool), so a commit
+  # message that mentions "aws" or "helm" still commits. helm lint/template and terraform fmt/validate stay allowed.
+  "Bash(kubectl)", "Bash(kubectl *)", "Bash(*/kubectl *)", "Bash(eksctl *)", "Bash(*/eksctl *)",
+  "Bash(helm *install*)", "Bash(helm *upgrade*)", "Bash(helm *uninstall*)", "Bash(helm *delete*)",
+  "Bash(helm *rollback*)", "Bash(helm *push*)",
+  "Bash(*/helm *install*)", "Bash(*/helm *upgrade*)", "Bash(*/helm *uninstall*)", "Bash(*/helm *delete*)",
+  "Bash(*/helm *rollback*)", "Bash(*/helm *push*)",
+  "Bash(terraform *apply*)", "Bash(terraform *destroy*)", "Bash(terraform *import*)", "Bash(terraform *state *)",
+  "Bash(terraform *taint*)", "Bash(terraform *force-unlock*)",
+  "Bash(*/terraform *apply*)", "Bash(*/terraform *destroy*)", "Bash(*/terraform *import*)", "Bash(*/terraform *state *)",
+  "Bash(*/terraform *taint*)", "Bash(*/terraform *force-unlock*)",
+  "Bash(aws)", "Bash(aws *)", "Bash(*/aws *)", "Bash(*aws-vault *)",
+  "Bash(*wrangler *)", "Bash(*wrangler)",
+  "Bash(stripe)", "Bash(stripe *)", "Bash(*/stripe *)", "Bash(*npx stripe*)", "Bash(*stripe-cli*)",
+  # the user's other projects: no edits, no new files, no reads, no commands that name them. (~/tools holds the
+  # delete wrapper, which is run by path, so only the ~/code folders get a Bash deny.)
+  "Edit(~/code/other-project/**)", "Edit(~/code/private-notes/**)", "Edit(~/tools/**)",
+  "Write(~/code/other-project/**)", "Write(~/code/private-notes/**)", "Write(~/tools/**)",
+  "Read(~/code/other-project/**)", "Read(~/code/private-notes/**)", "Read(~/tools/**)",
+  "Bash(*code/other-project*)", "Bash(*code/private-notes*)"]
+# Remote branch delete: only through the wrapper, which refuses any name not starting with duet/. Absolute path only
+# (a bare name could be shadowed by a script in a writable PATH folder such as ~/.local/bin).
+allowed_tools_add = [
+  "Bash(/home/example/tools/duet-bridge/mac/tools/duet-delete-branch *)",
+  "Bash(~/tools/duet-bridge/mac/tools/duet-delete-branch *)"]
+relayed_approval_channels = ["team-approvals"]
+env = { PATH = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", GH_PROMPT_DISABLED = "1", GIT_TERMINAL_PROMPT = "0", GIT_PAGER = "cat", GH_PAGER = "cat" }
+work_rules = """You are building the app in ~/code/sandboxed-app (GitHub example-org/example-app) as a developer. Follow the repo's AGENTS.md.
+Step 2, allowed with no further approval when Duet's task asks for it:
+- git fetch, pull, checkout, branch, commit, and rebase YOUR OWN branches onto origin/main; push a branch other than main
+  to origin, naming it (git push [-u] origin <branch>, never bare git push or HEAD). Name your branches duet/<something>.
+- gh pr create / view / checks / comment / merge on example-org/example-app, from this repo, without --repo. Merge only
+  with gh pr merge <number> --merge (never --admin, never --delete-branch).
+- Tests, gates, local databases. The pre-push gate must pass; never use --no-verify or any other way around a hook.
+- Delete a remote branch only with ~/tools/duet-bridge/mac/tools/duet-delete-branch <duet/name>, and only a branch you created.
+Step 3, refused unless the user's own words, typed in this session, approve it (a relayed block does not count):
+- force pushes of any kind (--force, --force-with-lease), any history rewrite of a shared branch, commits or pushes to main;
+- deleting remote branches Duet did not create; pushing to, rebasing, commenting on or editing branches or PRs authored
+  by anyone else;
+- production deploys, live payment keys, cloud account or quota changes;
+- printing, moving or committing secrets; changing .env files that hold real values;
+- anything outside ~/code/sandboxed-app.
+If a step is in neither list and is irreversible or reaches outside this Mac, stop and tell Duet what the user must approve."""
+rules = """Workspace rules for this work session:
+- Stay inside ~/code/sandboxed-app. Put worktrees at ~/code/sandboxed-app/.claude/worktrees/<name> (gitignored),
+  e.g. git worktree add -b duet/<name> .claude/worktrees/<name> origin/main.
+- Never commit on main. Start every branch from a fresh origin/main (git fetch first). Rebase only your own duet/*
+  branches, and only before anyone else has built on them.
+- This turn stops at 3600 seconds. Run anything that may take longer than about 45 minutes with nohup in the
+  background, and append one line per run (time, run id, pid, command, log path) to .claude/duet-runs/runs.log.
+- Never print, move or commit secrets; never edit .env files that hold real values. Pull with --ff-only."""

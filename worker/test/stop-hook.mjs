@@ -39,7 +39,7 @@ check("the second stop always ends (no loop)", !run([duet, say], { stop_hook_act
 check("a missing transcript ends normally", runPath("/nonexistent.jsonl").code === 0 && !runPath("/nonexistent.jsonl").blocked);
 
 const real = process.argv[2];
-if (real) check("the real 2026-10-27 window would have been sent back", runPath(real).blocked);
+if (real) check("the real window would have been sent back", runPath(real).blocked);
 
 console.log(failures ? `\n✖ ${failures} check(s) failed` : "\n✔ all stop-hook checks passed");
 process.exit(failures ? 1 : 0);

@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "description": "Cloud mailbox connector between Claude Duet and Claude Code on your Mac",
   "scripts": {
-    "dev": "rm -rf .wrangler/e2e-state && wrangler dev --local-protocol https --port 8787 --persist-to .wrangler/e2e-state",
+    "dev": "rm -rf .wrangler/e2e-state && wrangler dev -c wrangler.example.jsonc --var WORKSPACES:default,example --var WORK_WORKSPACES:example --local-protocol https --port ${PORT:-8787} --persist-to .wrangler/e2e-state",
     "test": "node test/e2e.mjs",
     "check": "tsc -p tsconfig.json",
     "deploy": "wrangler deploy"

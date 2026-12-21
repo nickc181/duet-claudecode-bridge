@@ -1,4 +1,5 @@
 // Duet Bridge: a cloud mailbox between Claude Duet and Claude Code on your Mac.
+// Template: copy to wrangler.jsonc (gitignored; setup.sh does it) and edit the copy.
 // Secrets (set with `wrangler secret put`, never in this file):
 //   OWNER_PASSPHRASE  the passphrase on the sign-in page
 //   BRIDGE_TOKEN      the bearer token the Mac checker sends to /bridge/*
@@ -12,9 +13,12 @@
   "workers_dev": true,
   "vars": {
     // The exact public URL of this Worker, with no trailing slash. Set it after the first deploy.
-    "PUBLIC_URL": "https://duet-bridge.example.workers.dev",
+    "PUBLIC_URL": "https://duet-bridge.<your-subdomain>.workers.dev",
     // Workspaces a job may name. The Mac maps each name to a folder in config.toml.
-    "WORKSPACES": "default"
+    "WORKSPACES": "example",
+    // Workspaces where start_session may use mode "work": a comma list, "*" for all, "" for none.
+    // The Mac checks its own list too (work_workspaces / [work_default] in config.toml); keep them in step.
+    "WORK_WORKSPACES": ""
   },
   "kv_namespaces": [
     { "binding": "OAUTH_KV" }

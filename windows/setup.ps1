@@ -19,6 +19,8 @@ function Good([string]$message) { Write-Host "OK  $message" -ForegroundColor Gre
 function Note([string]$message) { Write-Host "  $message" -ForegroundColor DarkGray }
 
 if (-not (Test-Path -LiteralPath $Config)) { Copy-Item -LiteralPath $Example -Destination $Config }
+$WranglerCfg = Join-Path $WorkerDir 'wrangler.jsonc'   # your copy, gitignored
+if (-not (Test-Path -LiteralPath $WranglerCfg)) { Copy-Item -LiteralPath (Join-Path $WorkerDir 'wrangler.example.jsonc') -Destination $WranglerCfg }
 
 $TokenFile = Join-Path $HOME '.duet-bridge-token'
 $PassFile = Join-Path $HOME '.duet-bridge-passphrase'

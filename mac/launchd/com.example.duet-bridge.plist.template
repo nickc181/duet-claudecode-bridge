@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Template only. mac/install.sh writes the real plist to ~/Library/LaunchAgents/<label>.plist for you.
+     Replace every __PLACEHOLDER__ if you install it by hand:
+       __LABEL__        reverse-DNS label, e.g. com.example.duet-bridge (install.sh: $DUET_BRIDGE_LABEL)
+       __PYTHON__       absolute path to python3 (3.11+)
+       __REPO__         absolute path to this repository
+       __JOB_PATH__     PATH for the job: the folders holding claude and python3, then /usr/bin:/bin:/usr/sbin:/sbin
+       __HOME__         your home folder -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>__LABEL__</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PYTHON__</string>
+        <string>__REPO__/mac/duet-bridge.py</string>
+        <string>serve</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__JOB_PATH__</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/duet-bridge.out</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/duet-bridge.err</string>
+</dict>
+</plist>

@@ -6,6 +6,7 @@ cd "$(dirname "$0")"
 MAC_DIR="$(cd ../mac && pwd)"
 CONFIG="$MAC_DIR/config.toml"
 [ -f "$CONFIG" ] || cp "$MAC_DIR/config.example.toml" "$CONFIG"
+[ -f wrangler.jsonc ] || cp wrangler.example.jsonc wrangler.jsonc   # your copy, gitignored
 
 TOKEN_FILE="$HOME/.duet-bridge-token"
 PASS_FILE="$HOME/.duet-bridge-passphrase"

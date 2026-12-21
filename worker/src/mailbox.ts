@@ -2,6 +2,7 @@
 // One instance ("main") serves the whole bridge, so reads and claims never disagree.
 // Live Code windows hold a WebSocket here. The socket hibernates while idle, so it costs nothing.
 import { DurableObject } from "cloudflare:workers";
+import { DUET, migrateReaders, pruneReaders, readMessages, unreadByReader } from "./readers";
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
@@ -126,10 +127,11 @@ export class Mailbox extends DurableObject {
       CREATE INDEX IF NOT EXISTS commands_open ON commands (taken_at, created_at);
       CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, result_id TEXT NOT NULL, created_at TEXT NOT NULL);
     `);
+    migrateReaders(this.sql);
   }
 
   // The Mac asks for work every poll_secs. Without the indexes above and this trim, every ask read every old row
-  // (2026-11-05: 90% of the free 5M rows_read a day). Finished rows older than KEEP_MS go; open or unread rows stay.
+  // (it used most of the free plan's 5M rows_read a day). Finished rows older than KEEP_MS go; open or unread rows stay.
   private lastPrune = 0;
   private prune(): void {
     if (Date.now() - this.lastPrune < PRUNE_EVERY_MS) return;
@@ -142,6 +144,7 @@ export class Mailbox extends DurableObject {
        ((dir='to_code' AND taken_at IS NOT NULL) OR (dir='to_duet' AND read_at IS NOT NULL))`, cutoff);
     this.sql.exec("DELETE FROM commands WHERE taken_at IS NOT NULL AND created_at < ?", cutoff);
     this.sql.exec("DELETE FROM requests WHERE created_at < ?", cutoff);
+    pruneReaders(this.sql);
     this.sql.exec(
       `DELETE FROM sessions WHERE status='ended' AND last_seen < ?
        AND id NOT IN (SELECT session_id FROM messages WHERE session_id IS NOT NULL)`, cutoff);
@@ -203,8 +206,8 @@ export class Mailbox extends DurableObject {
   }
 
   // The Mac takes the oldest queued job. One SQL statement, so two checkers cannot take the same job.
-  claimJob(host: string): Job | null {
-    this.checkIn(host);
+  // The check-in is recorded by the caller (POST work / POST claim), so it keeps the runner's slots.
+  claimJob(): Job | null {
     this.expireStale();
     const row = this.sql.exec(
       `UPDATE jobs SET status='running', started_at=?
@@ -374,24 +377,19 @@ export class Mailbox extends DurableObject {
     return m;
   }
 
-  // Messages from Code to Duet. sessionId null means every session plus the general inbox.
-  readForDuet(sessionId: string | null, markRead: boolean, limit: number): Message[] {
-    const rows = (sessionId
-      ? this.sql.exec("SELECT * FROM messages WHERE dir='to_duet' AND read_at IS NULL AND session_id=? ORDER BY created_at LIMIT ?", sessionId, limit)
-      : this.sql.exec("SELECT * FROM messages WHERE dir='to_duet' AND read_at IS NULL ORDER BY created_at LIMIT ?", limit)
-    ).toArray() as unknown as Message[];
-    if (markRead) {
-      const at = now();
-      for (const m of rows) this.sql.exec("UPDATE messages SET read_at=? WHERE id=?", at, m.id);
-    }
-    return rows;
+  // Messages from Code to Duet, as one reader sees them (src/readers.ts). sessionId null means every session plus the
+  // general inbox. reader "duet" with unreadOnly is exactly the old behaviour.
+  readForDuet(sessionId: string | null, markRead: boolean, limit: number, reader = DUET, unreadOnly = true): Message[] {
+    return readMessages(this.sql, { reader, sessionId, unreadOnly, markRead, limit },
+      (title, body) => this.addReport(title, body, "duet-bridge").id) as unknown as Message[];
   }
 
   // Hold Duet's call until Code answers or the time runs out, then read.
-  async waitForDuet(sessionId: string | null, ms: number, markRead: boolean, limit: number): Promise<Message[]> {
+  async waitForDuet(sessionId: string | null, ms: number, markRead: boolean, limit: number,
+    reader = DUET, unreadOnly = true): Promise<Message[]> {
     const deadline = Date.now() + Math.min(Math.max(ms, 0), MAX_WAIT_MS);
     for (;;) {
-      const rows = this.readForDuet(sessionId, markRead, limit);
+      const rows = this.readForDuet(sessionId, markRead, limit, reader, unreadOnly);
       const left = deadline - Date.now();
       if (rows.length || left <= 0) return rows;
       await new Promise<void>((resolve) => {
@@ -405,8 +403,8 @@ export class Mailbox extends DurableObject {
   // ---- headless turns (the Mac runs these) ----
 
   // The oldest session with unanswered messages that is not already running. One statement, so no double claim.
-  claimTurn(host: string): { session: Session; messages: Message[] } | null {
-    this.checkIn(host);
+  // allowWork=false (the Mac's work slots are full) skips work-mode sessions; read turns are still handed out.
+  claimTurn(allowWork = true): { session: Session; messages: Message[] } | null {
     this.prune();
     this.expireBusy();
     const row = this.sql.exec(
@@ -414,8 +412,9 @@ export class Mailbox extends DurableObject {
        WHERE id = (
          SELECT s.id FROM sessions s JOIN messages m ON m.session_id = s.id
          WHERE s.kind='headless' AND s.status='open' AND m.dir='to_code' AND m.taken_at IS NULL
+           AND (? OR s.mode != 'work')
          ORDER BY m.created_at LIMIT 1)
-       RETURNING *`, now(), now()).toArray()[0] as unknown as Session | undefined;
+       RETURNING *`, now(), now(), allowWork ? 1 : 0).toArray()[0] as unknown as Session | undefined;
     if (!row) return null;
     const messages = this.sql.exec(
       "UPDATE messages SET taken_at=? WHERE session_id=? AND dir='to_code' AND taken_at IS NULL RETURNING *",
@@ -437,7 +436,7 @@ export class Mailbox extends DurableObject {
     return this.getSession(sessionId);
   }
 
-  private expireBusy(): void {
+  expireBusy(): void {
     const cutoff = new Date(Date.now() - STALE_RUNNING_MS).toISOString();
     const stuck = this.sql.exec(
       "UPDATE sessions SET status='open', busy_since=NULL WHERE status='busy' AND busy_since < ? RETURNING id", cutoff).toArray();
@@ -526,10 +525,19 @@ export class Mailbox extends DurableObject {
 
   // ---- status ----
 
-  checkIn(host: string): void {
+  // Every poll from the Mac, busy or not, so a Mac whose slots are all full still shows as alive.
+  // slots is the runner's own summary ({busy, max, work_busy, work_max, sessions}); an older runner sends none.
+  checkIn(host: string, slots?: unknown): void {
+    const keep = slots !== null && typeof slots === "object" && JSON.stringify(slots).length <= 4000;  // never store junk
     this.sql.exec(
       "INSERT INTO meta (key,value) VALUES ('checkin',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      JSON.stringify({ at: now(), host: host.slice(0, 80) }));
+      JSON.stringify({ at: now(), host: host.slice(0, 80), ...(keep ? { slots } : {}) }));
+  }
+
+  // One round trip per poll: the check-in, then free sessions whose turn the Mac never finished.
+  poll(host: string, slots?: unknown): void {
+    this.checkIn(host, slots);
+    this.expireBusy();
   }
 
   status() {
@@ -539,14 +547,26 @@ export class Mailbox extends DurableObject {
       counts[String(r.status)] = Number(r.n);
     }
     const unread = Number(this.sql.exec("SELECT COUNT(*) AS n FROM reports WHERE read_at IS NULL").one().n);
-    const unreadMessages = Number(this.sql.exec(
-      "SELECT COUNT(*) AS n FROM messages WHERE dir='to_duet' AND read_at IS NULL").one().n);
+    // unread_messages is Duet's count, as before; the breakdown shows every reader that has read anything.
+    const byReader = unreadByReader(this.sql);
     const raw = this.sql.exec("SELECT value FROM meta WHERE key='checkin'").toArray()[0];
     const checkin = raw ? JSON.parse(String(raw.value)) : null;
     return {
-      jobs: counts, unread_reports: unread, unread_messages: unreadMessages,
+      jobs: counts, unread_reports: unread, unread_messages: byReader[DUET], unread_messages_by_reader: byReader,
       live_windows: this.freshSockets().length, last_mac_checkin: checkin,
     };
+  }
+
+  // ---- backup ----
+
+  // Every table, read only, plus a point-in-time-recovery bookmark for this moment (restorable for 30 days).
+  async exportAll() {
+    const tables: Record<string, unknown[]> = {};
+    for (const t of this.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '\\_%' ESCAPE '\\'").toArray()) {
+      tables[String(t.name)] = this.sql.exec(`SELECT * FROM "${String(t.name)}" ORDER BY rowid`).toArray();
+    }
+    const counts = Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length]));
+    return { at: now(), bookmark: await this.ctx.storage.getCurrentBookmark(), counts, tables };
   }
 
   // ---- sign-in lockout ----

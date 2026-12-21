@@ -9,7 +9,9 @@ export const INSTRUCTIONS = `Duet Bridge connects you to Claude Code on the user
 - list_sessions shows every session. A "live" session is a Code window the user has open; connected=true means it hears you within seconds. A "headless" session is a background conversation the Mac runs for you.
 - To pass work to Claude Code, call start_session with a complete brief. Claude Code sees only your text, not this chat. Use mode "read" (the default) to look things up and draft answers. Use mode "work" only when the job must edit files or run commands, and only when the user asked for that.
 - To continue any session, live or headless, call send_message. Give wait_seconds (up to 45) to get the answer in the same call. If it is not back yet, call read_messages later with that session_id.
-- Claude Code can also message you first. Call read_messages with no session_id at the start of a conversation and on each background check, and tell the user what is there.
+- Claude Code can also message you first. Messages are addressed to Duet, and every reader keeps its own read state.
+  - If you are Claude Duet: call read_messages with reader "duet" and no session_id at the start of a conversation and on each background check, and tell the user what is there.
+  - If you are any other client (a claude.ai chat, Cowork, a scheduled task): pass your own reader id (for example "chat" or "cowork") and mark_read false on every read_messages call. Never drain messages addressed to Duet; Duet is the one that acts on them.
 - open_on_mac shows a headless session in a terminal window on the Mac, so the user can take over by hand. end_session closes a session you no longer need.
 - Nothing Claude Code does sends email or messages for the user. It stages drafts for the user to review.
 - bridge_status shows when the Mac last checked in. If that is more than 2 minutes ago, the Mac is probably asleep or offline, so tell the user the work will wait.
@@ -114,7 +116,7 @@ export function tools(workspaces: string[]) {
     {
       name: "bridge_status",
       title: "Bridge status",
-      description: "Job counts, unread messages and reports, open live windows, and when the Mac last checked in.",
+      description: "Job counts, unread reports, unread messages for Duet (unread_messages) and per reader (unread_messages_by_reader), open live windows, and when the Mac last checked in.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -175,11 +177,17 @@ export function tools(workspaces: string[]) {
       name: "read_messages",
       title: "Read messages from Claude Code",
       description:
-        "Read unread messages that Claude Code sent you, oldest first, and mark them read. Give a session_id for one session, or none for everything, including messages Claude Code sent outside any session.",
+        "Read messages that Claude Code sent to Duet. By default returns unread ones, oldest first, and marks them read for your reader only. Give a session_id for one session, or none for everything, including messages Claude Code sent outside any session. Duet uses reader \"duet\" (the default); any other client passes its own reader id and mark_read false.",
       inputSchema: {
         type: "object",
         properties: {
           session_id: { type: "string" },
+          reader: {
+            type: "string", default: "duet", maxLength: 40, pattern: "^[A-Za-z0-9_-]+$",
+            description: "Who is reading: \"duet\" for Claude Duet, otherwise your own id such as \"chat\" or \"cowork\". Read state is kept per reader.",
+          },
+          unread_only: { type: "boolean", default: true, description: "false returns recent messages, newest first, read or not." },
+          mark_read: { type: "boolean", default: true, description: "false peeks without marking anything read. Clients other than Duet should always pass false." },
           wait_seconds: { type: "integer", minimum: 0, maximum: 45, default: 0, description: "If nothing is there yet, wait this long for a message." },
           limit: { type: "integer", minimum: 1, maximum: 50, default: 20 },
         },

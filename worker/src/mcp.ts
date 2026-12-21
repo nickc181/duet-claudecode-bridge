@@ -3,6 +3,7 @@
 import type { Env } from "./index";
 import type { JobStatus, Mailbox } from "./mailbox";
 import { INSTRUCTIONS, SERVER_INFO, STATUSES, SUPPORTED_VERSIONS, tools } from "./catalog";
+import { readerId } from "./readers";
 
 // The repeat guard's key, from Duet's optional request_id.
 const rid = (args: Record<string, unknown>) => str(args, "request_id", false).slice(0, 100);
@@ -92,6 +93,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>) {
       if (!workspaces.includes(workspace)) throw new ToolError(`Unknown workspace '${workspace}'. Use one of: ${workspaces.join(", ")}.`);
       const mode = str(args, "mode", false) || "read";
       if (mode !== "read" && mode !== "work") throw new ToolError("'mode' must be read or work.");
+      // WORK_WORKSPACES limits work mode here; the Mac keeps its own list (work_workspaces) and forces read mode elsewhere.
+      if (mode === "work" && !workWorkspaces(env, workspaces).includes(workspace)) throw new ToolError(`Work mode is not enabled for '${workspace}' on this bridge (WORK_WORKSPACES). Start the session in read mode.`);
       const ms = wait(args);
       const { session, repeat } = await box.startHeadless(str(args, "name"), workspace, mode, str(args, "message"), rid(args));
       const replies = ms ? await box.waitForDuet(session.id, ms, true, 20) : [];
@@ -113,7 +116,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>) {
     }
     case "read_messages": {
       const id = str(args, "session_id", false) || null;
-      const rows = await box.waitForDuet(id, wait(args), true, int(args, "limit", 20, 50));
+      let reader: string;
+      try { reader = readerId(args.reader); } catch (e) { throw new ToolError((e as Error).message); }
+      const rows = await box.waitForDuet(id, wait(args), bool(args, "mark_read", true), int(args, "limit", 20, 50),
+        reader, bool(args, "unread_only", true));
       return text(rows.length ? rows : "No new messages.");
     }
     case "end_session": {
@@ -149,6 +155,13 @@ export function mailbox(env: Env): MailboxApi {
 
 export function workspaceList(env: Env): string[] {
   return (env.WORKSPACES || "default").split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+/** Workspaces where a session may start in work mode: WORK_WORKSPACES, a comma list or "*" for every workspace. Unset: none. */
+export function workWorkspaces(env: Env, workspaces: string[]): string[] {
+  const raw = (env.WORK_WORKSPACES || "").trim();
+  if (raw === "*") return workspaces;
+  return raw.split(",").map((s) => s.trim()).filter((s) => s && workspaces.includes(s));
 }
 
 type RpcMessage = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };

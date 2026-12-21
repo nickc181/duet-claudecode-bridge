@@ -1,0 +1,198 @@
+"""Duet Bridge runner: turn helpers with no runner state. Transcript reading, process liveness, and the checkout
+and repo keys that decide which work turns may run at the same time.
+
+The per-repo rule (serve loop in duet-bridge.py): one work turn per CHECKOUT, and at most repo_work_max (config.toml,
+default 3) per REPO. A work turn that cannot start is claimed, then parked (kept in the in-flight ledger as `queued`)
+and started, oldest first, when its checkout and a place in its repo free up.
+The checkout is the top level of the git checkout holding the first absolute or ~ path in the session's first message
+that lies inside a git repository: a worktree is its own checkout. The repo is that checkout's main checkout, the same
+for every worktree of one repo. With no such path, the workspace folder decides; a folder outside git is both.
+When the main checkout is held, bridge_lanes.py may give the session a worktree of its own.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+from bridge_common import BG_MAP, _log_lock
+
+IS_WINDOWS = sys.platform == "win32"
+# An absolute or ~ path: starts after whitespace, a quote, a bracket or the line start, ends at whitespace or a quote.
+PATH_RE = re.compile(r"(?:^|(?<=[\s`'\"(\[<=:]))(~/[^\s`'\"<>]*|/[^\s`'\"<>]+)", re.M)
+
+
+def final_text(path: Path, offset: int) -> str:
+    """The last answer written after offset: the text after the last tool call, like `claude -p` prints."""
+    parts: list[str] = []
+    with path.open() as f:
+        f.seek(offset)
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("type") == "user" and isinstance(r.get("message", {}).get("content"), str):
+                parts = []  # a new prompt: only the answer to the last one counts
+            if r.get("type") != "assistant" or r.get("isSidechain"):
+                continue
+            for b in r["message"].get("content") or []:
+                if b.get("type") == "tool_use":
+                    parts = []
+                elif b.get("type") == "text" and b.get("text", "").strip():
+                    parts.append(b["text"])
+    return "\n\n".join(parts).strip()
+
+
+def alive(pid: int) -> bool:
+    """True while the process runs. On Windows, os.kill(pid, 0) sends Ctrl+C, so ask tasklist instead."""
+    if IS_WINDOWS:
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
+                             capture_output=True, text=True, timeout=30).stdout
+        return f'"{pid}"' in out
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def looks_dead(a: dict | None, grace_until: float) -> bool:
+    """A failed or missing session is dead. One listed as not done with no pid is dead only after the grace:
+    just after boot the daemon lists a new session as working before it has a pid (seen in practice)."""
+    if a is None or a.get("state") == "failed":
+        return True
+    if not a.get("pid") and a.get("state") != "done":
+        return time.time() >= grace_until
+    return False
+
+
+def bg_map() -> dict:
+    try:
+        return json.loads(BG_MAP.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def conv_id(claude_id: str) -> str:
+    """The conversation a bridge session runs in: its background session, else the id it was made with."""
+    return bg_map().get(claude_id, claude_id)
+
+
+def remember_bg(claude_id: str, sid: str) -> None:
+    with _log_lock:
+        m = bg_map()
+        m[claude_id] = sid
+        BG_MAP.write_text(json.dumps(m, indent=1))
+
+
+def first_prompt(path: Path) -> str:
+    """The first prompt of a conversation transcript (Claude Code's jsonl), or '' when there is none."""
+    try:
+        with path.open() as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                c = r.get("message", {}).get("content") if r.get("type") == "user" else None
+                if isinstance(c, str):
+                    return c
+    except OSError:
+        pass
+    return ""
+
+
+def git_root(path: Path) -> str | None:
+    """The main checkout of the git repository holding path (a worktree maps to its main repo), or None."""
+    try:
+        r = subprocess.run(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode or not r.stdout.strip():
+        return None
+    common = Path(r.stdout.strip()).resolve()
+    return str(common.parent if common.name == ".git" else common)
+
+
+def checkout_root(path: Path) -> str | None:
+    """The top level of the git checkout (main or worktree) holding path, in git's own spelling and case (so
+    ~/code/MyRepo and ~/code/myrepo are one); None outside a work tree."""
+    try:
+        r = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
+def locate(path: Path) -> tuple[str, str] | None:
+    """(repo, checkout) of a folder, or None outside git."""
+    repo = git_root(path)
+    return (repo, checkout_root(path) or repo) if repo else None
+
+
+def place(text: str, fallback: str) -> tuple[str, str, bool]:
+    """Where a session works: (repo, checkout, named). named is True when the first path in text that lies in a git
+    repository decided; otherwise it is the fallback folder, unchanged when that is not in a repository."""
+    seen = set()
+    for m in PATH_RE.finditer(text):
+        raw = m.group(1).rstrip(".,;:!?)]}*")
+        p = Path(os.path.expanduser(raw))
+        while not p.exists() and p != p.parent:  # a file the turn will create still names its repo
+            p = p.parent
+        if p.is_file():
+            p = p.parent
+        if p in seen or p == p.parent:
+            continue
+        seen.add(p)
+        found = locate(p)
+        if found:
+            return (*found, True)
+    p = Path(os.path.realpath(os.path.expanduser(fallback)))
+    return (*((locate(p) if p.is_dir() else None) or (fallback, fallback)), False)
+
+
+def checkout_of(session: dict) -> str | None:
+    """A claimed session's checkout; one claimed by a runner from before checkouts were tracked holds its whole repo key."""
+    return session.get("checkout") or session.get("repo")
+
+
+def ready_parked(parked: list[dict], running: dict, repo_of: dict, width: int, wmax: int,
+                 checkouts: dict | None = None, cap=lambda workspace: 3) -> list[dict]:
+    """Queued turns to start now, oldest first: each needs a free slot and its session not running; a work turn
+    (kind "work", the default) also needs a free work slot, a free checkout and fewer than cap(workspace) work turns in
+    its repo. Read turns are queued only behind a running auto-turn of their session, and auto-turns
+    (bridge_continue.py) come through here too.
+    running is {future: (kind, bridge id)}; repo_of and checkouts map a running work turn's bridge id to its repo and
+    checkout."""
+    busy = len(running)
+    work = sum(1 for kind, _ in running.values() if kind == "work")
+    ids = [bid for kind, bid in running.values() if kind == "work" and bid in repo_of]
+    per_repo = Counter(repo_of[bid] for bid in ids)
+    held = {(checkouts or {}).get(bid, repo_of[bid]) for bid in ids}
+    sessions = {bid for _, bid in running.values()}
+    out = []
+    for turn in parked:
+        if busy >= width:
+            break
+        s = turn["session"]
+        sid, repo, checkout = s["id"], s.get("repo"), checkout_of(s)
+        if sid in sessions:
+            continue
+        if turn.get("kind", "work") == "work":
+            if work >= wmax or checkout in held or per_repo[repo] >= cap(s.get("workspace")):
+                continue
+            work += 1
+            per_repo[repo] += 1
+            held.add(checkout)
+        out.append(turn)
+        busy += 1
+        sessions.add(sid)
+    return out

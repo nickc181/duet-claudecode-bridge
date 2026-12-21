@@ -1,0 +1,30 @@
+# Changelog
+
+## Changes since forking
+
+Forked from calebgrimes/claude-duet-bridge at upstream commit 77af5af.
+
+### Fixes
+
+- Worker: a failed runner check-in never blocks turn claims; the error is logged and the poll goes on.
+- Worker: stuck turns expire on every poll, and the check-in honours the runner's free work slots.
+- Worker: per-reader read state for `read_messages`, so one client reading a message no longer hides it from Duet or other readers. A redelivery report covers messages another reader consumed.
+- Runner: restart recovery. Turns in flight are recorded in a ledger; after a restart the runner re-attaches to them, delivers an answer already written past its deadline instead of reporting a timeout, and never re-runs ended sessions.
+- Runner: a grace period for background sessions listed as working before they have a process id, and a watchdog for a stalled serve loop.
+- Runner: deny rules also catch refspec force pushes (`+ref`) and branch deletes (`--delete`, `-d`, `:ref`), while `HEAD:branch` pushes still work.
+- Runner: a session's repo key is normalized (symlinks, case, `~`), so two spellings of one folder share a key.
+
+### Additions
+
+- Work mode opt-in per workspace, on the Worker (`WORK_WORKSPACES`) and on the Mac (`work_workspaces`).
+- Work profiles: a `[work_default]` profile for every workspace, with a reviewed deny/allow list (force pushes, pushes to main, hook skips, keychains, sensitive dotfiles, `sudo`, `gh api` writes) and a push/PR/merge allowlist.
+- Workspace overrides: replace profile keys, drop named default denies, add denies or allows, set per-workspace env and rules. Read-mode overrides as well.
+- Slots: separate limits for all turns and for work turns, one work turn per checkout, `repo_work_max` per repo across worktrees, parked turns started oldest first, and a free-memory gate on macOS.
+- Automatic worktrees for listed repos when the main checkout is busy, with clean-up that keeps anything unmerged.
+- Relayed approvals: `OWNER-APPROVAL` blocks, an optional channel allow-list and a JSONL audit log. Deny rules always win.
+- `BRIDGE-STATE:` end-of-turn line, turned into exactly one durable report per turn.
+- Continue mode: a session can queue its own next step (`CONTINUE:` / `STOP:`), with a daily cap, quiet hours, a failure stop and a kill switch.
+- Mailbox backups: a read-only `GET /bridge/export` and `mac/backup-mailbox.py` (backup, verify).
+- A tool that deletes only `duet/*` remote branches, for allowlisting.
+- The runner is split into modules under 600 lines each, with unit tests throughout.
+- Templated config (`config.example.toml`, `wrangler.example.jsonc`, a launchd plist template), the timezone and folders set in config, docs (setup, architecture, threat model) and a personal-data pre-commit guard.

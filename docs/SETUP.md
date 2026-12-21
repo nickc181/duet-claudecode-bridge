@@ -1,0 +1,117 @@
+# Setup
+
+Every value below is a placeholder: `<your-subdomain>`, `~/code/my-project`, `com.example.duet-bridge` and so on. Replace them with your own values in your local, gitignored copies (`worker/wrangler.jsonc`, `mac/config.toml`). Never put them in the templates.
+
+## What you need
+
+- [Claude Code](https://claude.com/claude-code), installed and signed in (`claude` on your PATH).
+- Python 3.11 or later (the runner uses `tomllib`).
+- Node.js 20 or later for the Worker tooling. Node 22.18+ or 24 also runs the unit tests without installing anything.
+- A Cloudflare account (the free plan is enough) and a claude.ai plan with Claude Duet and custom connectors.
+- macOS. Windows 10/11 also works with the scripts in `windows/`. Background sessions there are less tested.
+
+## 1. Deploy the Worker
+
+```
+cd worker
+npm install
+npx wrangler login              # opens a browser to sign in to Cloudflare
+./setup.sh
+```
+
+`setup.sh` does the following, and it is safe to run again:
+
+1. Copies `wrangler.example.jsonc` to `wrangler.jsonc` (gitignored) and `mac/config.example.toml` to `mac/config.toml` (gitignored), if they don't exist yet.
+2. Makes two secrets in your home folder, mode 600, and never prints them: `~/.duet-bridge-token` (the Mac's bearer token) and `~/.duet-bridge-passphrase` (the sign-in passphrase).
+3. Deploys the Worker, reads its `https://duet-bridge.<your-subdomain>.workers.dev` URL from the output, and writes it into `PUBLIC_URL` in `wrangler.jsonc`.
+4. Stores `BRIDGE_TOKEN` and `OWNER_PASSPHRASE` with `wrangler secret put`, reading them from the files on stdin.
+5. Redeploys, writes `url = "..."` into `mac/config.toml`, and checks that both the Worker and the Mac can reach it.
+
+Then edit `worker/wrangler.jsonc`:
+
+```jsonc
+"vars": {
+  "PUBLIC_URL": "https://duet-bridge.<your-subdomain>.workers.dev",
+  "WORKSPACES": "example",          // names Duet may use; the Mac maps each one to a folder
+  "WORK_WORKSPACES": ""             // where start_session may use mode "work": "a,b", "*" for all, "" for none
+}
+```
+
+Run `npx wrangler deploy` after every change.
+
+## 2. Configure the Mac runner
+
+Edit `mac/config.toml`. Every key is explained in the comments of `mac/config.example.toml`. The usual ones:
+
+```toml
+url = "https://duet-bridge.<your-subdomain>.workers.dev"
+token_file = "~/.duet-bridge-token"
+max_parallel = 2
+
+[workspaces]
+example = "~/code/my-project"      # must match WORKSPACES in wrangler.jsonc
+```
+
+Work mode is off everywhere until you turn it on, on both sides:
+
+- **Worker:** `WORK_WORKSPACES` in `wrangler.jsonc`.
+- **Mac:** add a `[work_default]` profile, which gives every workspace work mode, or set `work_workspaces = ["example"]` to name them. Start your profile from `[work_default]` in `mac/tests/work_overrides.toml`. That file holds a reviewed deny list (force pushes, pushes to main, hook skips, keychains, dotfiles, `sudo` and more) and is covered by the tests.
+- **Special cases:** `[workspace_work_overrides.<name>]`. The `trusted` and `sandboxed` blocks in the same file show how to loosen or tighten one workspace.
+- **Relayed approvals:** `relayed_approval = true` in a profile. Approvals are logged to `~/Library/Logs/duet-bridge/relayed-approvals.jsonl`, or to `DUET_BRIDGE_APPROVALS_LOG` if you set it.
+
+Optional keys: `auto_worktree_repos`, `lanes_dir` (default `~/duet-worktrees`), `repo_work_max`, `max_work_parallel`, `work_min_free_pct`, `timezone` (an IANA name for continue mode, default UTC), and `[mcp_servers.*]` (the only MCP servers a read-mode session loads). Environment overrides: `DUET_BRIDGE_CONFIG`, `DUET_BRIDGE_URL`, `DUET_BRIDGE_TOKEN_FILE`, `DUET_BRIDGE_TZ` and `DUET_BRIDGE_BACKUP_DIR`.
+
+## 3. Connect claude.ai
+
+1. In claude.ai, open **Settings > Connectors > Add custom connector**. Name it `Duet Bridge` and paste `https://duet-bridge.<your-subdomain>.workers.dev/mcp`.
+2. Click **Connect**. On the sign-in page, paste the passphrase (`pbcopy < ~/.duet-bridge-passphrase` copies it without showing it).
+3. Recommended: set `start_session`, `send_message` and `open_on_mac` to **Needs approval** in the connector's settings.
+
+## 4. Keep the runner running (launchd)
+
+```
+DUET_BRIDGE_LABEL=com.example.duet-bridge mac/install.sh     # install and start
+mac/install.sh uninstall                                      # stop and remove
+```
+
+`install.sh` writes `~/Library/LaunchAgents/<label>.plist`: run at login, KeepAlive, a 30-second throttle, and logs in `~/Library/Logs/duet-bridge.{out,err}`. The runner's own log is `~/Library/Logs/duet-bridge.log`. The script also links `duet-code` into `~/.local/bin`. To write the plist by hand, fill in `mac/launchd/com.example.duet-bridge.plist.template`.
+
+| Task | Command |
+|---|---|
+| Is it up? | `launchctl list \| grep duet` |
+| Status / sessions | `mac/duet-bridge.py status` · `mac/duet-bridge.py sessions` |
+| Leave Duet a message | `mac/duet-bridge.py tell --text "..."` |
+| Stop all new work | `touch mac/duet-bridge.OFF` (remove it to resume) |
+| Stop continue-mode loops | `touch mac/duet-continue.OFF` |
+| Back up the mailbox | `mac/backup-mailbox.py backup --out ~/duet-bridge-backups` |
+
+## 5. Live windows
+
+Open a window with `duet-code` instead of `claude`. On the warning screen about development channels, choose **I am using this for local development**. Then ask Duet: *"List my Claude Code sessions and say hello to the live one."*
+
+## Windows
+
+Run `windows\setup.ps1` (after `npm install` and `npx wrangler login` in `worker\`), edit `windows\config.toml`, then run `windows\install.ps1`. It registers a scheduled task and a `duet-code.cmd` shim. The OFF switch lives in `windows\`.
+
+## Tests
+
+Runner and unit tests need no install and no network:
+
+```
+python3 -m pytest -q mac/tests
+cd worker && node --test test/readers.test.mjs && node test/stop-hook.mjs
+```
+
+The Worker end-to-end tests run against a local `wrangler dev`. Pick a free port:
+
+```
+cd worker
+npm install
+printf 'OWNER_PASSPHRASE=dev-only-passphrase\nBRIDGE_TOKEN=dev-only-bridge-token\nPUBLIC_URL=https://localhost:18787\n' > .dev.vars
+PORT=18787 npm run dev                                   # terminal 1: fresh local store, WORKSPACES=default,example
+BRIDGE_URL=https://localhost:18787 npm test              # terminal 2
+BRIDGE_URL=https://localhost:18787 node test/channel.mjs
+npm run check                                            # type-check
+```
+
+Each `npm test` run ends with a 15-minute sign-in lock, so restart `npm run dev` before the next run.

@@ -16,6 +16,7 @@ export interface Env {
   OAUTH_PROVIDER: OAuthHelpers;
   PUBLIC_URL: string;
   WORKSPACES: string;
+  WORK_WORKSPACES?: string;
   OWNER_PASSPHRASE: string;
   BRIDGE_TOKEN: string;
 }

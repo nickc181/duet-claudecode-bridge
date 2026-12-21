@@ -28,7 +28,7 @@ allowed_tools = ["Read", "Glob", "Grep"]
 # Names a Duet job or session may give, and the folder each one runs in.
 # The names must match WORKSPACES in worker/wrangler.jsonc.
 [workspaces]
-default = "~/Documents"
+example = "~/code/my-project"
 # projects = "C:/Projects"
 
 # Read mode only. The ONLY MCP servers a read-mode run loads (--strict-mcp-config). Leave out anything that can send or write.

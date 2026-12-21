@@ -4,7 +4,8 @@
 //   POST /bridge/jobs/<id>/finish        {ok, result}
 //   GET  /bridge/jobs?status=            list jobs
 // Sessions (the conversation path):
-//   POST /bridge/work                    {turns, jobs}: a command for the Mac, then a turn, then a job, if any
+//   POST /bridge/work                    {turns, jobs, work_turns?, slots?}: records a check-in, then a command for the Mac,
+//                                        then a turn, then a job, if any
 //   POST /bridge/turns/<sid>/finish      {ok, reply, started}
 //   POST /bridge/sessions/live           {id?, name, workspace, focus}: a live window says hello
 //   GET  /bridge/ws?session=<sid>        the live window's WebSocket
@@ -17,6 +18,7 @@
 //   POST /bridge/reports                 {title, body, sender}
 //   GET  /bridge/reports                 unread reports, without marking them read
 //   GET  /bridge/status                  counts and last check-in
+//   GET  /bridge/export                  every table, row counts and a PITR bookmark (read only; for backups)
 import { sameSecret } from "./authorize";
 import type { Env } from "./index";
 import type { JobStatus } from "./mailbox";
@@ -45,7 +47,8 @@ export async function handleBridge(request: Request, env: Env): Promise<Response
   switch (route) {
     // ---- jobs ----
     case "POST claim":
-      return Response.json({ job: await box.claimJob(host) });
+      await box.checkIn(host);
+      return Response.json({ job: await box.claimJob() });
     case "POST jobs/:id/finish": {
       const body = await readBody(request);
       if (!body || typeof body.result !== "string") return bad("body needs ok and result");
@@ -60,11 +63,20 @@ export async function handleBridge(request: Request, env: Env): Promise<Response
     // ---- sessions ----
     case "POST work": {
       const body = await readBody(request);
+      // Check in on every poll, before any claim: a Mac with every slot busy is alive, not silent.
+      // Never let the check-in block claims: a failure here (e.g. a Durable Object still on the old class during a
+      // deploy, which can return 500s) is logged and the poll goes on as before.
+      try {
+        await box.poll(host, body?.slots);
+      } catch (e) {
+        console.error(`bridge: check-in failed, claiming anyway: ${e instanceof Error ? e.message : String(e)}`);
+      }
       const command = await box.claimCommand();
       if (command) return Response.json({ command });
-      const turn = body?.turns === false ? null : await box.claimTurn(host);
+      // work_turns=false: the Mac's work slots are full, read turns only. Missing (older runner) means allowed.
+      const turn = body?.turns === false ? null : await box.claimTurn(body?.work_turns !== false);
       if (turn) return Response.json({ turn });
-      const job = body?.jobs === false ? null : await box.claimJob(host);
+      const job = body?.jobs === false ? null : await box.claimJob();
       return Response.json(job ? { job } : {});
     }
     case "POST turns/:id/finish": {
@@ -114,6 +126,8 @@ export async function handleBridge(request: Request, env: Env): Promise<Response
       return Response.json({ reports: await box.readReports(true, 50, false) });
     case "GET status":
       return Response.json(await box.status());
+    case "GET export":
+      return Response.json(await box.exportAll());
   }
   return bad("not found", 404);
 }

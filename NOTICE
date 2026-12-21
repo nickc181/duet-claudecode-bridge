@@ -1,0 +1,19 @@
+Duet Bridge
+
+A fork of calebgrimes/claude-duet-bridge (https://github.com/calebgrimes/claude-duet-bridge),
+MIT License, Copyright (c) 2026 Caleb Grimes. This fork is also MIT licensed (see LICENSE),
+with substantial additions in this fork (see CHANGELOG.md), mainly:
+
+- Per-workspace work rules: a [work_default] profile with a reviewed deny/allow list
+  (force pushes, pushes to main, hook skips, keychains, dotfiles, sudo, gh api writes),
+  work mode opt-in on both the Worker (WORK_WORKSPACES) and the Mac.
+- Workspace overrides: replace keys, drop named default denies, add denies/allows,
+  per-workspace env and rules; read-mode overrides too.
+- Parallel work: slots for sessions and work turns, one work turn per checkout,
+  repo_work_max per repo, parked turns, a free-memory gate, and automatic worktrees.
+- Relayed approvals: OWNER-APPROVAL blocks, channel allow-lists and a JSONL audit log.
+- Per-reader mailbox read state, so one client reading a message does not hide it from another.
+- Durable BRIDGE-STATE reports, continue mode (CONTINUE/STOP with cap, quiet hours and
+  kill switch), in-flight ledger and restart recovery, mailbox backups.
+- Templated config (config.example.toml, wrangler.example.jsonc), docs, and a
+  personal-data pre-commit guard.

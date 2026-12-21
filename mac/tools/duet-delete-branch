@@ -1,0 +1,22 @@
+#!/bin/bash
+# duet-delete-branch <branch>: delete ONE remote branch on origin, and only one Duet created (named duet/<something>).
+# A work profile may allowlist this by its absolute path so sessions need no approval step (config.toml
+# [workspace_work_overrides.<ws>] allowed_tools_add); raw `git push --delete` / `:ref` / `-d` stay denied.
+# Refuses: any other name, odd characters, a missing origin, a branch origin does not have.
+# Runs in the current directory's repository. The repo's pre-push hook still runs.
+set -u
+die() { echo "duet-delete-branch: $*" >&2; exit 2; }
+
+[ "$#" -eq 1 ] || die "give exactly one branch name (duet/<something>)"
+name=$1
+case "$name" in refs/heads/*) name=${name#refs/heads/} ;; esac
+[[ "$name" =~ ^duet/[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || die "refused: '$1' is not a Duet branch (duet/<letters, digits, . _ / ->)"
+case "$name" in *..*|*//*|*/|*.|*.lock|*/.*) die "refused: '$1' is not a valid branch name" ;; esac
+git check-ref-format --branch "$name" >/dev/null 2>&1 || die "refused: '$1' is not a valid branch name"
+git rev-parse --git-dir >/dev/null 2>&1 || die "not inside a git repository"
+git remote get-url origin >/dev/null 2>&1 || die "this repository has no remote named origin"
+git ls-remote --exit-code --heads origin "refs/heads/$name" >/dev/null 2>&1
+rc=$?
+[ "$rc" -ne 2 ] || die "origin has no branch $name"
+[ "$rc" -eq 0 ] || die "could not reach origin (git ls-remote exit $rc)"
+exec git push origin --delete "refs/heads/$name"

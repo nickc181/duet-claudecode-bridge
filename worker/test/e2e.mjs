@@ -194,6 +194,25 @@ const r2 = await waiting;
 check("a waiting read returns as soon as Code answers",
   r2.data?.[0]?.body === "Answer two." && Date.now() - t0 < 5000, `${Date.now() - t0}ms ${JSON.stringify(r2)}`);
 
+// ---- the Mac's slots: check-in on every poll, work_turns ----
+const workSes = await tool("start_session", { name: "E2E work", message: "Do work.", workspace: "example", mode: "work" });
+const readSes = await tool("start_session", { name: "E2E read", message: "Read only.", workspace: "default" });
+const wid = workSes.data?.session?.id, rid = readSes.data?.session?.id;
+const slots = { busy: 2, max: 3, work_busy: 2, work_max: 2, sessions: ["ses-a", "ses-b"] };
+const w1 = await work({ work_turns: false, slots });
+check("work_turns=false skips the older work session and hands out the read turn", w1.turn?.session?.id === rid, JSON.stringify(w1));
+const st1 = await tool("bridge_status");
+check("bridge_status shows the Mac's slots", JSON.stringify(st1.data?.last_mac_checkin?.slots) === JSON.stringify(slots), JSON.stringify(st1));
+await work({ turns: false, jobs: false });
+const st2 = await tool("bridge_status");
+check("a full Mac's poll (old runner, no slots) still records a check-in",
+  st2.data?.last_mac_checkin?.host === "e2e-mac" && !("slots" in st2.data.last_mac_checkin), JSON.stringify(st2));
+const w2 = await work();
+check("a work turn is claimed when work_turns is not sent", w2.turn?.session?.id === wid, JSON.stringify(w2));
+for (const id of [rid, wid]) {
+  await bridge(`turns/${id}/finish`, { method: "POST", body: JSON.stringify({ ok: true, reply: "done", started: true }) });
+}
+
 // ---- sessions: a live window ----
 const wsUrl = (id) => `${BASE.replace(/^http/, "ws")}/bridge/ws?session=${id}`;
 function openWindow(id, token = TOKEN) {

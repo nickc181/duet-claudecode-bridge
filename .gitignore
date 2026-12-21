@@ -11,3 +11,22 @@ mac/OFF
 windows/config.toml
 windows/duet-bridge.OFF
 windows/OFF
+mac/duet-inflight.json
+mac/duet-inflight.json.tmp
+mac/duet-reports.json
+mac/continue.toml
+mac/duet-continue-state.json
+mac/duet-continue.OFF
+windows/continue.toml
+windows/duet-continue-state.json
+windows/duet-continue.OFF
+
+# Local, never committed
+worker/wrangler.jsonc
+*.log
+logs/
+.venv/
+venv/
+.pytest_cache/
+mac/launchd/*.plist
+mac/duet-mcp-readonly.json.*
