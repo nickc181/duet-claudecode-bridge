@@ -34,6 +34,10 @@ Your Mac only makes outbound calls. Nothing on the internet can call it.
 
 - [docs/SETUP.md](docs/SETUP.md): deploy the Worker, configure and install the Mac runner, connect claude.ai.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, data flow, safety model, threat model and known gaps.
+- [docs/POLICY.md](docs/POLICY.md): optional policy file for every session rule, and the `duet-policy` checker.
+- [docs/SIGNED-APPROVALS.md](docs/SIGNED-APPROVALS.md): optional Worker-signed approvals for work turns.
+- [docs/EVENTS.md](docs/EVENTS.md): optional event triggers (CI, merged PRs, repeated failures) as reports or wakes.
+- [docs/FLEET.md](docs/FLEET.md): the local fleet page and cost meter.
 - [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Layout
