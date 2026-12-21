@@ -7,7 +7,7 @@ You ask Claude Duet (or any claude.ai chat) for work. The bridge starts a Claude
 ## Install
 
 ```
-git clone https://github.com/<owner>/duet-claudecode-bridge.git
+git clone https://github.com/nickc181/duet-claudecode-bridge.git
 cd duet-claudecode-bridge/worker
 npm install && npx wrangler login && ./setup.sh   # deploys your private relay Worker
                                                   # then edit mac/config.toml ([workspaces]) and WORKSPACES in worker/wrangler.jsonc
