@@ -164,6 +164,15 @@ def after_turn(session: dict, kind: str, ok: bool, reply: str, auto: dict | None
     c = settings(sid)
     with _lock:
         st = _load()
+        if auto and auto.get("wake") and not ok and not auto.get("retry") and not (st.get(sid) or {}).get("wake"):
+            _entry(st, sid)["wake"] = {"session": {k: v for k, v in session.items() if k != "messages"}, "kind": kind,
+                                       "prompt": auto["prompt"], "wake": True, "retry": True,
+                                       "queued_at": now().isoformat()}
+            _save(st)
+            log(f"continue {sid}: event wake failed; retrying it once")
+            return
+        if auto and auto.get("wake") and c is None:
+            return  # a wake in a session without continue mode: nothing more to do
         if c is None:
             if sid in st and (st[sid].get("pending") or st[sid].get("held")):
                 _stop(st, sid, name, "switch", "Continue mode was switched off for this session.")
@@ -220,14 +229,18 @@ def pending_turns() -> list[dict]:
     with _lock:
         st = _load()
     out = [(e["pending"].get("queued_at", ""), sid, e["pending"]) for sid, e in st.items() if e.get("pending")]
+    out += [(e["wake"].get("queued_at", ""), sid, e["wake"]) for sid, e in st.items() if e.get("wake")]
     return [{"session": dict(p["session"]), "messages": [], "kind": p["kind"],
-             "auto": {"prompt": p["prompt"], "retry": p.get("retry", False)}} for _, sid, p in sorted(out)]
+             "auto": {"prompt": p["prompt"], "retry": p.get("retry", False), **({"wake": True} if p.get("wake") else {})}}
+            for _, sid, p in sorted(out, key=lambda x: (x[0], x[1]))]
 
 
 def claim(turn: dict) -> bool:
     """Right before an auto-turn starts: run the guards. True means start it now (counted); False means it was held,
     stopped or is gone (each reported)."""
     sid, name = turn["session"]["id"], turn["session"].get("name", "")
+    if turn["auto"].get("wake"):
+        return _claim_wake(turn, sid, name)
     c = settings(sid)
     with _lock:
         st = _load()
@@ -253,15 +266,18 @@ def claim(turn: dict) -> bool:
         return False
 
 
-def drop(sid: str, name: str, why: str) -> None:
-    """A Duet turn of this session starts, or the session ended: its pending or held step goes, with a report."""
+def drop(sid: str, name: str, why: str, wake: bool = False) -> None:
+    """A Duet turn of this session starts, or the session ended: its pending or held step goes, with a report. An
+    event wake stays (it runs after the Duet turn) unless wake=True (the session ended)."""
     with _lock:
         st = _load()
         e = st.get(sid)
-        if not e or not (e.get("pending") or e.get("held")):
+        if not e or not (e.get("pending") or e.get("held") or (wake and e.get("wake"))):
             return
-        step = (e.get("pending") or e.get("held"))["prompt"]
+        step = (e.get("pending") or e.get("held") or e.get("wake"))["prompt"]
         e["pending"] = e["held"] = None
+        if wake:
+            e["wake"] = None
         _save(st)
     _report(sid, name, "auto-turn replaced", f"{why}\nStep not run: {step}")
 
@@ -269,10 +285,70 @@ def drop(sid: str, name: str, why: str) -> None:
 def waiting() -> set[str]:
     """Sessions with a pending or held step."""
     with _lock:
-        return {sid for sid, e in _load().items() if e.get("pending") or e.get("held")}
+        return {sid for sid, e in _load().items() if e.get("pending") or e.get("held") or e.get("wake")}
+
+
+def switched_off(sid: str) -> bool:
+    """True when continue.toml names this session with enabled = false: no event wakes for it either."""
+    try:
+        cfg = tomllib.loads(CONFIG.read_text()).get("sessions", {}).get(sid)
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    return isinstance(cfg, dict) and cfg.get("enabled", True) is False
+
+
+def queue_wake(session: dict, kind: str, step_prompt: str) -> bool:
+    """bridge_events.py: queue an event wake for this session. It waits in its own slot ("wake"), apart from continue
+    mode's pending/held step, so a turn that is running now, its CONTINUE/STOP line or a Duet message never replaces
+    it: it runs once the session is free (ready_parked runs one turn per session at a time). Quiet hours hold it, the
+    daily cap and duet-continue.OFF apply at claim. False (nothing queued) when the session already has a wake
+    waiting, or continue.toml switches the session off (enabled = false)."""
+    sid = session["id"]
+    if switched_off(sid):
+        return False
+    with _lock:
+        st = _load()
+        e = _entry(st, sid)
+        if e.get("wake"):
+            return False
+        e["wake"] = {"session": {k: v for k, v in session.items() if k != "messages"}, "kind": kind,
+                     "prompt": step_prompt, "wake": True, "queued_at": now().isoformat()}
+        _save(st)
+    log(f"continue {sid}: event wake queued")
+    return True
+
+
+def _claim_wake(turn: dict, sid: str, name: str) -> bool:
+    c = settings(sid) or {"cap": DEFAULT_CAP, "quiet": None}
+    with _lock:
+        st = _load()
+        e = _entry(st, sid)
+        if not e.get("wake"):
+            return False
+        if OFF.exists() or switched_off(sid):
+            why = f"The kill switch {OFF} is on." if OFF.exists() else "continue.toml switches this session off."
+            step, e["wake"] = e["wake"], None
+            _save(st)
+            _report(sid, name, "event wake dropped", f"{why}\nNot run: {step['prompt'][:2000]}")
+            return False
+        if quiet(now(), sid):
+            return False  # stays queued; runs after quiet hours
+        if e["count"] >= c["cap"]:
+            step, e["wake"] = e["wake"], None
+            _save(st)
+            _report(sid, name, "event wake dropped", f"Daily cap: {e['count']} of {c['cap']} auto-turns used today."
+                                                      f"\nNot run: {step['prompt'][:2000]}")
+            return False
+        e["count"] += 1
+        step, e["wake"] = e["wake"], None
+        turn["auto"].update(prompt=step["prompt"], retry=step.get("retry", False), wake=True, n=e["count"], cap=c["cap"])
+        _save(st)
+        return True
 
 
 def prompt(a: dict) -> str:
+    if a.get("wake"):
+        return f"Event wake {a['n']}/{a['cap']} (bridge event triggers, not a message from Duet):\n\n{a['prompt']}"
     head = f"Auto-turn {a['n']}/{a['cap']} (continue mode{', retry after a failed turn' if a.get('retry') else ''})."
     return f"{head} The bridge continues this session with the next step you named:\n\n{a['prompt']}"
 

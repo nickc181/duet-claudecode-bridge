@@ -18,7 +18,6 @@ A verified token's scope rules go into --allowedTools for that turn only (bridge
 the session's profile, never on auto-turns; a deny rule still wins, and a token whose scope any deny rule matches is
 refused whole. Every accept and reject is logged to bridge_approval.APPROVALS_LOG with kind "signed"."""
 import base64
-import fcntl
 import hashlib
 import json
 import os
@@ -160,8 +159,7 @@ def use_nonce(nonce: str, exp: int, now: int) -> None:
     store = NONCE_STORE
     store.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(store, os.O_RDWR | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "r+") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    with os.fdopen(fd, "r+") as f, bridge_common.file_lock(f):
         live = []
         for line in f:
             try:

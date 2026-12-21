@@ -1,0 +1,84 @@
+# Duet Bridge event triggers (mac/bridge_events.py). Copy this file to events.toml next to config.toml to switch them on.
+# events.toml is gitignored and re-read on every tick: no runner restart needed. No events.toml = events off.
+# Kill switch: create duet-events.OFF next to config.toml; nothing is polled or sent until it is removed.
+# Try it without sending anything:  python3 mac/duet-bridge.py events --once --dry-run --since 24h
+# What it has seen so far:          python3 mac/duet-bridge.py events --status
+# Every source uses what the Mac already has: the logged-in gh CLI (read-only commands only) and local files.
+
+interval_secs = 300            # how often the serve loop starts a tick (minimum 60). A tick still running skips the next.
+max_reports_per_hour = 10      # over this, events are dropped and one summary report goes out the next hour
+max_wakes_per_day = 3          # event wakes per day (config.toml timezone), over all sessions; over it a wake becomes a report
+remind_after_secs = [21600, 86400]   # a repeated_failure streak from a run ledger is reminded after 6 h, then every 24 h
+
+# ---- sources (each is on unless enabled = false) ----
+
+[sources.github_runs]
+# enabled = true
+# repos = ["owner/repo"]       # default: the GitHub origin of every folder under [workspaces] in config.toml
+limit = 30                     # runs per repo per poll (gh run list -L)
+# Events: ci_failed (a completed run ended failure, timed_out or startup_failure),
+#         ci_recovered (a workflow+branch whose last run failed now succeeded).
+# The first poll of a repo only remembers what is there; nothing from before it is reported.
+
+[sources.github_merged_prs]
+# enabled = true
+# repos = ["owner/repo"]       # default: as above
+limit = 20
+# Event: pr_merged. First poll only sets the cursor (mergedAt + number).
+
+[sources.runs_logs]
+# Append-only run ledgers with lines "<timestamp> end gate=<gate> commit=<commit>". Read only, by byte offset; a
+# truncated or replaced file is read again from its start. The first read takes the file's last 2 MB, so a streak
+# already under way fires once.
+# Event: repeated_failure when the same non-pass (gate, commit) ends `streak` runs in a row (reminded per
+# remind_after_secs while it lasts); streak_recovered on the first different end line after it.
+files = [
+  # { path = "~/code/app/data/runs.log", name = "app", streak = 3, status_file = "~/code/app/STATUS.md" },
+  # name: shown in titles (default: the folder above the file's folder). status_file: optional; the failing-test
+  # sentence of its newest "Last run:" line (under "## Last run") goes into the report.
+]
+
+[sources.turns]
+# duet-turns.jsonl next to config.toml: the runner appends one line per finished bridge turn.
+# Event: repeated_failure when `streak` turns of one workspace in a row end failed or blocked with the same last
+# 20 lines (sha1). Any other turn of that workspace resets it.
+streak = 3
+
+# ---- rules ----
+# The first rule that matches an event decides. With no [[rules]] at all, every event is reported.
+# Match keys (each a glob or a list of globs; missing = "*"):
+#   event     ci_failed | ci_recovered | pr_merged | repeated_failure | streak_recovered
+#   repo      owner/repo (GitHub events)        branch    head branch (GitHub events)
+#   workflow  workflow name (runs)              source    github_runs | github_merged_prs | runs_log | turns
+#   name      workspace or ledger name
+# action      "report" (to Duet's mailbox, sender bridge-events), "wake" or "ignore"
+# target      for wake: "branch_owner" (branch duet/<session id> -> that session), "event_session" (turns streaks:
+#             the session of the last turn) or an explicit "ses-..." id. The session must be open and have run a
+#             turn on this Mac. A wake is queued like a continue-mode auto-turn (quiet hours 22:00-08:00 in the configured timezone hold it;
+#             duet-continue.OFF stops it). No valid target, or the session already has a step waiting: reported.
+#             Every wake brief ends with: "Investigate and report back. Do not merge, push to main, rerun or
+#             dispatch any workflow. Read-only on anything you were not already working on."
+# cooldown_secs  after this rule fires for a subject (event type + repo or name + workflow + branch), the same
+#             subject is quiet for this long. 0 = no cooldown.
+# id          optional label for the cooldown key (default: the rule's position).
+# Each event fires at most once ever (dedupe key kept in duet-events-state.json, last 500).
+
+[[rules]]
+event = "ci_failed"
+branch = "duet/ses-*"
+action = "wake"
+target = "branch_owner"
+cooldown_secs = 3600
+
+[[rules]]
+event = ["ci_failed", "ci_recovered"]
+action = "report"
+cooldown_secs = 1800
+
+[[rules]]
+event = "pr_merged"
+action = "report"
+
+[[rules]]
+event = ["repeated_failure", "streak_recovered"]
+action = "report"

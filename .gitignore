@@ -23,6 +23,16 @@ mac/duet-continue.OFF
 windows/continue.toml
 windows/duet-continue-state.json
 windows/duet-continue.OFF
+mac/events.toml
+mac/duet-events-state.json
+mac/duet-events-state.json.lock
+mac/duet-events.OFF
+mac/duet-turns.jsonl
+windows/events.toml
+windows/duet-events-state.json
+windows/duet-events-state.json.lock
+windows/duet-events.OFF
+windows/duet-turns.jsonl
 
 # Local, never committed
 worker/wrangler.jsonc

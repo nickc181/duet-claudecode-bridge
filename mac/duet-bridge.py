@@ -33,6 +33,7 @@ from bridge_common import _log_lock  # noqa: E402,F401
 import bridge_approval  # noqa: E402
 import bridge_signed_approval  # noqa: E402
 import bridge_continue  # noqa: E402
+import bridge_events  # noqa: E402
 import bridge_lanes  # noqa: E402
 import bridge_recover  # noqa: E402
 import bridge_state  # noqa: E402
@@ -338,6 +339,7 @@ def finish_turn(bridge_id: str, ok: bool, reply: str, started: bool, name: str =
         # Only after the Worker has the answer: if the POST fails, a restart finds the entry and finishes the turn.
         ledger_drop(bridge_id)
         log(f"turn {bridge_id} {'done' if ok else 'failed'}")
+    bridge_events.record_turn(bridge_id, ok, reply, name, session)  # never raises
     if session:
         try:
             bridge_continue.after_turn(session, "work" if is_work(session) else "read", ok, reply, auto)
@@ -489,7 +491,7 @@ def settle_ended(running: dict) -> None:
     """Sessions their owner ended: finish their parked turns unrun, and stop their running turns (frees the slot)."""
     ended = ended_sessions()
     for bid in bridge_continue.waiting() & ended:
-        bridge_continue.drop(bid, "", "The session was ended.")
+        bridge_continue.drop(bid, "", "The session was ended.", wake=True)
     for turn in [t for t in PARKED if t["session"]["id"] in ended]:
         PARKED.remove(turn)
         s = turn["session"]
@@ -583,6 +585,7 @@ def cmd_serve(_args) -> int:
     threading.Thread(target=watchdog, daemon=True).start()
     running = reconcile(pool)  # {future: (kind, id)}; kind is work, read or job
     next_sweep, next_alive, next_ended = 0.0, time.time() + ALIVE_LOG_SECS, 0.0
+    next_events = time.time() + 60  # first event tick a minute after start
     while True:
         _last_tick[0] = time.time()
         for f in [f for f in running if f.done()]:
@@ -604,6 +607,9 @@ def cmd_serve(_args) -> int:
                 close_done_sessions()
             except Exception as e:  # the sweep must never stop the bridge
                 log(f"serve: close-out sweep failed: {e}")
+        if time.time() > next_events:  # event triggers (bridge_events.py): one tick on its own thread, never raises
+            next_events = time.time() + bridge_events.interval()
+            bridge_events.tick_async()
         if OFF_FILE.exists():
             time.sleep(30)
             continue

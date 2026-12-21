@@ -66,6 +66,8 @@ def cli_main(doc: str, cmd_serve, cmd_poll) -> int:
     j = sub.add_parser("jobs")
     j.add_argument("--status", default="all")
     j.set_defaults(fn=cmd_jobs)
+    import bridge_events  # here, not at the top: bridge_events imports bridge_common like this module does
+    bridge_events.add_cli(sub)
     args = p.parse_args()
     return args.fn(args)
 

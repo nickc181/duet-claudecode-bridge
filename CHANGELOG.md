@@ -12,6 +12,10 @@
   message fields; the runner verifies it (stdlib Ed25519, single use, bound to the session, message, workspace and
   quote) and allows its scope rules for that turn only. `approval_mode` stays `text` unless you change it. Guide:
   [docs/SIGNED-APPROVALS.md](docs/SIGNED-APPROVALS.md).
+- Event triggers (optional, `mac/events.toml`): CI failures and recoveries, merged PRs, repeated failures in a run
+  ledger or in a workspace's bridge turns become reports for Duet, or wake the open session that owns the branch.
+  Read-only `gh` and local files only; rules, cooldowns, hourly and daily limits, a kill switch and a dry run. Guide:
+  [docs/EVENTS.md](docs/EVENTS.md).
 
 ### Fixes
 

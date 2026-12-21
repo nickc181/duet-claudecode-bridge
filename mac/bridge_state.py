@@ -60,13 +60,13 @@ def _save(path: Path, box: dict) -> None:
     os.replace(f.name, path)
 
 
-def queue(path: Path, key: str, title: str, body: str) -> bool:
+def queue(path: Path, key: str, title: str, body: str, sender: str = "duet-bridge") -> bool:
     """Put one report in the outbox. False when this turn's report is already queued or sent."""
     with _lock:
         box = _load(path)
         if key in box["pending"] or key in box["sent"]:
             return False
-        box["pending"][key] = {"title": title[:200], "body": body, "sender": "duet-bridge"}
+        box["pending"][key] = {"title": title[:200], "body": body, "sender": sender}
         _save(path, box)
         return True
 
