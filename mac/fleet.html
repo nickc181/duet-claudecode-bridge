@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="__CSRF__">
+<title>Duet fleet</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f6f6f4; --card: #ffffff; --ink: #191919; --ink2: #5f5f5f; --line: #e4e4e0; --track: #efefec;
+  --bar: #257de0; --bar-soft: #cce3fd;
+  --good: #0a7a1c; --good-bg: #e3f5e5; --warn: #8a5a00; --warn-bg: #fdf1d6; --bad: #b42324; --bad-bg: #fbe3e3;
+  --idle: #5f5f5f; --idle-bg: #ececea; --info: #1b64be; --info-bg: #e2eefc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0f0f0f; --card: #191919; --ink: #efefef; --ink2: #a3a3a3; --line: #2c2c2c; --track: #262626;
+    --bar: #338ced; --bar-soft: #1b3a5e;
+    --good: #5fd370; --good-bg: #12301a; --warn: #fbb315; --warn-bg: #352a0c; --bad: #f07a7b; --bad-bg: #3a1617;
+    --idle: #a3a3a3; --idle-bg: #262626; --info: #84b9f3; --info-bg: #142a44;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums; }
+header { display: flex; align-items: baseline; gap: 14px; padding: 22px 28px 6px; flex-wrap: wrap; }
+h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink2); margin: 0 0 12px; font-weight: 600; }
+.sub { color: var(--ink2); font-size: 12.5px; }
+.fresh { margin-left: auto; font-size: 12.5px; color: var(--ink2); display: flex; gap: 8px; align-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); display: inline-block; }
+.dot.stale { background: var(--warn); } .dot.bad { background: var(--bad); }
+main { padding: 10px 28px 40px; display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+main > *, .costgrid > *, .splits > *, .kpis > * { min-width: 0; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+.kpi .l { color: var(--ink2); font-size: 12px; }
+.kpi .v { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px; white-space: nowrap; }
+.kpi .s { color: var(--ink2); font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meter { height: 6px; background: var(--track); border-radius: 3px; margin-top: 8px; position: relative; overflow: visible; }
+.meter > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--bar); }
+.meter > b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink2); }
+.costgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 28px; }
+.splits { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; }
+#by-session .brow { grid-template-columns: minmax(120px, 52%) 1fr 74px; }
+.more { margin-top: 10px; border: 1px solid var(--line); background: transparent; color: var(--ink2); border-radius: 8px; padding: 5px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.more:hover { color: var(--ink); }
+.note { color: var(--ink2); font-size: 12px; }
+.tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--info-bg); color: var(--info); font-weight: 600; }
+svg text { fill: var(--ink2); font-size: 11px; }
+.bars { display: grid; gap: 7px; }
+.brow { display: grid; grid-template-columns: minmax(90px, 34%) 1fr 74px; gap: 10px; align-items: center; font-size: 13px; }
+.brow .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brow .t { height: 14px; background: var(--track); border-radius: 0 4px 4px 0; }
+.brow .t > i { display: block; height: 100%; background: var(--bar); border-radius: 0 4px 4px 0; min-width: 2px; }
+.brow .a { text-align: right; font-weight: 600; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-left: 8px; vertical-align: middle; }
+.seg button { border: 0; background: transparent; color: var(--ink2); padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+.seg button.on { background: var(--track); color: var(--ink); font-weight: 600; }
+.sessions { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { text-align: left; color: var(--ink2); font-weight: 600; font-size: 12px; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+.nm { font-weight: 600; max-width: 360px; }
+.mini { color: var(--ink2); font-size: 12px; }
+.pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pill::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 6px; vertical-align: 1px; }
+.p-running { color: var(--good); background: var(--good-bg); }
+.p-queued, .p-blocked { color: var(--warn); background: var(--warn-bg); }
+.p-ended { color: var(--bad); background: var(--bad-bg); }
+.p-idle { color: var(--idle); background: var(--idle-bg); }
+.kind { font-size: 11px; color: var(--ink2); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+button.stop { border: 1px solid var(--bad); color: var(--bad); background: transparent; border-radius: 7px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+button.stop:hover { background: var(--bad-bg); }
+button.stop:disabled { opacity: .5; cursor: default; }
+.repos { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
+.chip { font-size: 12px; color: var(--ink2); border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; }
+.chip b { color: var(--ink); }
+.empty { color: var(--ink2); padding: 18px 4px; text-align: center; }
+.banner { border-radius: 10px; padding: 10px 14px; background: var(--warn-bg); color: var(--warn); font-weight: 600; display: none; }
+.tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--card); padding: 6px 9px; border-radius: 7px; font-size: 12px; display: none; z-index: 5; white-space: nowrap; }
+.toast { position: fixed; bottom: 18px; right: 18px; background: var(--ink); color: var(--card); padding: 10px 14px; border-radius: 9px; display: none; }
+@media (max-width: 1200px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1000px) { .costgrid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .splits { grid-template-columns: minmax(0, 1fr); } #by-session .brow { grid-template-columns: minmax(80px, 50%) 1fr 62px; } }
+@media (max-width: 700px) {
+  header { padding: 16px 14px 4px; } header .sub { display: none; } .fresh { margin-left: 0; width: 100%; }
+  main { padding: 8px 12px 28px; gap: 12px; } .card { padding: 14px 12px; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tag { display: none; } .kpi .s { white-space: normal; } .kpi { padding: 11px 12px; } .kpi .v { font-size: 22px; }
+  .opt { display: none; } td, th { padding: 8px 6px; } .nm { max-width: 170px; }
+  .brow { grid-template-columns: minmax(80px, 40%) 1fr 62px; }
+}
+.chartlbl { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.ph { display: none; }
+@media (max-width: 700px) {
+  .sessions table, .sessions tbody { display: block; } .sessions thead { display: none; }
+  .sessions tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name today" "state stop" "last stop";
+    gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .sessions tr:last-child { border-bottom: 0; }
+  .sessions td { padding: 0; border: 0; } .sessions td.opt { display: none; }
+  .c-name { grid-area: name; } .c-state { grid-area: state; } .c-last { grid-area: last; color: var(--ink2); font-size: 12px; }
+  .c-today { grid-area: today; font-weight: 600; } .c-stop { grid-area: stop; align-self: center; }
+  .c-state .mini { display: inline; margin-left: 6px; } .nm { max-width: none; } .ph { display: inline; color: var(--ink2); font-weight: 400; font-size: 12px; }
+  .sessions td.empty { display: block; }
+}
+.tokd { border-bottom: 1px dotted var(--ink2); cursor: help; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Duet fleet</h1>
+  <span class="sub">Every Claude Code session on this Mac, what it costs, and what is waiting.</span>
+  <span class="fresh"><span class="dot" id="fdot"></span><span id="fresh">loading…</span></span>
+</header>
+<main>
+  <div class="banner" id="banner"></div>
+  <section class="kpis">
+    <div class="kpi"><div class="l">Spend today</div><div class="v" id="k-today">–</div><div class="s" id="k-today-s">API list-price equivalent</div></div>
+    <div class="kpi"><div class="l">Spend, last 7 days</div><div class="v" id="k-7d">–</div><div class="s" id="k-7d-s"></div></div>
+    <div class="kpi"><div class="l">Active sessions</div><div class="v" id="k-active">–</div><div class="s" id="k-active-s"></div></div>
+    <div class="kpi"><div class="l">Runner slots</div><div class="v" id="k-slots">–</div><div class="meter"><i id="k-slots-m"></i></div><div class="s" id="k-slots-s"></div></div>
+    <div class="kpi"><div class="l">Cache hit, today</div><div class="v" id="k-cache">–</div><div class="meter"><i id="k-cache-m"></i></div><div class="s" id="k-cache-s"></div></div>
+    <div class="kpi"><div class="l">Free memory</div><div class="v" id="k-ram">–</div><div class="meter" title="the line is the work-turn hold"><i id="k-ram-m"></i><b id="k-ram-h"></b></div><div class="s" id="k-ram-s"></div></div>
+  </section>
+
+  <section class="card costs">
+    <h2>Where the money goes <span class="tag">API list-price equivalent</span></h2>
+    <div class="costgrid">
+      <div>
+        <div class="mini chartlbl"><span>Daily spend, last 14 days</span></div>
+        <svg id="daily" width="100%" height="170" role="img" aria-label="daily spend, last 14 days"></svg>
+        <div class="mini chartlbl" style="margin-top:14px"><span>Today, by hour</span><span id="hour-total"></span></div>
+        <svg id="hourly" width="100%" height="130" role="img" aria-label="spend per hour today"></svg>
+      </div>
+      <div>
+        <div class="splits">
+          <div>
+            <div class="mini" style="margin-bottom:8px">By workspace
+              <span class="seg" data-for="ws"><button data-d="7" class="on">7d</button><button data-d="30">30d</button><button data-d="0">all</button></span></div>
+            <div class="bars" id="by-ws"></div>
+          </div>
+          <div>
+            <div class="mini" style="margin-bottom:8px">By repo
+              <span class="seg" data-for="repo"><button data-d="7" class="on">7d</button><button data-d="30">30d</button><button data-d="0">all</button></span></div>
+            <div class="bars" id="by-repo"></div>
+          </div>
+        </div>
+        <div style="margin-top:22px">
+          <div class="mini" style="margin-bottom:8px">Most expensive sessions, last 7 days</div>
+          <div class="bars" id="by-session"></div>
+        </div>
+      </div>
+    </div>
+    <p class="note" style="margin:14px 0 0">Priced at Anthropic's API list rates from each call's token counts (input, output, cache writes, cache reads),
+      reconciled with Claude Code's own per-session totals, which also include side calls the transcript never shows. On a subscription plan this is not a bill:
+      it is what the same work would cost through the API.</p>
+  </section>
+
+  <section class="card sessions">
+    <h2>Sessions</h2>
+    <table>
+      <thead><tr><th>State</th><th>Session</th><th class="opt">Where</th><th class="opt">Started</th><th>Last activity</th><th class="num">Today</th><th class="num opt">Total</th><th class="num opt">Tokens</th><th></th></tr></thead>
+      <tbody id="rows"><tr><td colspan="9" class="empty">Loading…</td></tr></tbody>
+    </table>
+    <button class="more" id="more" style="display:none"></button>
+    <div class="repos" id="repos"></div>
+  </section>
+</main>
+<div class="tip" id="tip"></div>
+<div class="toast" id="toast"></div>
+<script nonce="__NONCE__">
+const CSRF = document.querySelector('meta[name=csrf]').content;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const usd = v => v == null ? '–' : (v >= 1000 ? '$' + (v/1000).toFixed(1) + 'k' : v >= 100 ? '$' + v.toFixed(0) : '$' + v.toFixed(2));
+const tok = v => !v ? '0' : v >= 1e9 ? (v/1e9).toFixed(1) + 'B' : v >= 1e6 ? (v/1e6).toFixed(1) + 'M' : v >= 1e3 ? (v/1e3).toFixed(0) + 'k' : String(v);
+function ago(s) {
+  if (!s) return '–';
+  const d = (Date.now() - new Date(s).getTime()) / 1000;
+  if (d < 0) return 'just now';
+  if (d < 60) return 'just now'; if (d < 3600) return Math.round(d/60) + ' min ago';
+  if (d < 86400) return Math.round(d/3600) + ' h ago'; return Math.round(d/86400) + ' d ago';
+}
+function until(s) { if (!s) return ''; const d = (new Date(s).getTime() - Date.now()) / 60000; return d > 0 ? Math.round(d) + ' min left' : 'past deadline'; }
+const range = {ws: 7, repo: 7};
+const pct = v => v == null ? '–' : (v * 100).toFixed(v >= 0.995 ? 1 : 0) + '%';
+function tokTip(d) {
+  if (!d) return '';
+  const inAll = d.input + d.cache_read + d.cache_write;
+  return `in ${tok(d.input)} · out ${tok(d.output)} · cache read ${tok(d.cache_read)} · cache write ${tok(d.cache_write)}` +
+    (inAll ? ` · ${pct(d.cache_read / inAll)} of input from cache` : '');
+}
+let last = '';
+
+function fold(rows, n) {
+  if (rows.length <= n) return rows;
+  const rest = rows.slice(n - 1), o = {key: `${rest.length} others`, cost: 0, tokens: 0, sessions: 0, other: true};
+  rest.forEach(r => { o.cost += r.cost; o.tokens += r.tokens; o.sessions += r.sessions; });
+  o.names = rest.map(r => r.key).join(', ');
+  return [...rows.slice(0, n - 1), o];
+}
+function bars(el, rows, opts = {}) {
+  if (!rows.length || !rows.some(r => r.cost > 0)) { el.innerHTML = '<div class="empty">No spend in this window.</div>'; return; }
+  const max = Math.max(...rows.map(r => r.cost), 0.0001);
+  el.innerHTML = rows.slice(0, opts.n || 8).map(r =>
+    `<div class="brow" data-tip="${esc((opts.tip||(x=>x.key))(r))}"><span class="n" title="${esc(opts.label ? opts.label(r) : r.key)}">${esc(opts.label ? opts.label(r) : r.key)}</span>` +
+    `<span class="t"><i style="width:${(r.cost / max * 100).toFixed(1)}%"></i></span><span class="a">${usd(r.cost)}</span></div>`).join('');
+}
+
+function chart(svg, rows, label, tip, every) {
+  const W = svg.clientWidth || 520, H = +svg.getAttribute('height'), L = 46, B = 22, T = 8;
+  const max = Math.max(...rows.map(r => r.cost), 0.01);
+  const step = niceStep(max), top = Math.ceil(max / step) * step;
+  const bw = (W - L - 4) / rows.length, y = v => T + (H - T - B) * (1 - v / top);
+  let g = '';
+  for (let v = 0; v <= top + 1e-9; v += step)
+    g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${usd(v)}</text>`;
+  rows.forEach((r, i) => {
+    const x = L + i * bw + Math.min(2, bw * .15), w = Math.max(2, bw - 2 * Math.min(2, bw * .15)), h = Math.max(0, y(0) - y(r.cost)), c = Math.min(4, h, w / 2);
+    g += `<rect x="${L + i*bw}" y="${T}" width="${bw}" height="${H-T-B}" fill="transparent" data-tip="${esc(tip(r))}"/>`;
+    if (h > 0) g += `<path d="M${x},${y(0)} v${-(h-c)} q0,${-c} ${c},${-c} h${w-2*c} q${c},0 ${c},${c} v${h-c} z" fill="var(--bar)" pointer-events="none"/>`;
+    if ((rows.length - 1 - i) % every === 0) {
+      const cx = L + i*bw + bw/2, edge = cx + 22 > W;
+      g += `<text x="${edge ? W - 1 : cx}" y="${H-6}" text-anchor="${edge ? 'end' : 'middle'}">${esc(label(r))}</text>`;
+    }
+  });
+  svg.innerHTML = g;
+}
+const day = k => new Date(k + 'T12:00:00');
+function daily(rows) {
+  const narrow = ($('daily').clientWidth || 520) < 420;
+  chart($('daily'), rows, r => day(r.key).toLocaleDateString(undefined, {month: 'short', day: 'numeric'}),
+    r => `${day(r.key).toLocaleDateString(undefined, {weekday:'short', month:'short', day:'numeric'})}: ${usd(r.cost)} · ${r.sessions} session${r.sessions==1?'':'s'} · ${tok(r.tokens)} tokens`, narrow ? 3 : 2);
+}
+function hourly(rows) {
+  const now = new Date().getHours(), narrow = ($('hourly').clientWidth || 520) < 420;
+  chart($('hourly'), rows, r => r.hour === 0 ? '12a' : r.hour === 12 ? '12p' : (r.hour % 12) + (r.hour < 12 ? 'a' : 'p'),
+    r => `${String(r.hour).padStart(2, '0')}:00–${String(r.hour).padStart(2, '0')}:59: ${usd(r.cost)} · ${r.calls} calls` + (r.hour > now ? ' (later today)' : ''), narrow ? 6 : 3);
+  const t = rows.reduce((a, r) => a + r.cost, 0), busiest = rows.reduce((a, r) => r.cost > a.cost ? r : a, rows[0]);
+  $('hour-total').textContent = t ? `${usd(t)} · busiest ${String(busiest.hour).padStart(2, '0')}:00 (${usd(busiest.cost)})` : '';
+}
+function niceStep(max) { const raw = max / 4, p = Math.pow(10, Math.floor(Math.log10(raw))); return [1,2,2.5,5,10].map(m => m*p).find(s => s >= raw); }
+
+function kpis(f) {
+  const wait = f.meter.backfilling;
+  $('k-today').textContent = wait ? '…' : usd(f.spend.today);
+  $('k-7d').textContent = wait ? '…' : usd(f.spend.d7);
+  $('k-7d-s').textContent = `30 days ${usd(f.spend.d30)} · all time ${usd(f.spend.all)}`;
+  const run = f.sessions.filter(s => s.state === 'running').length, q = f.sessions.filter(s => s.state === 'queued').length;
+  $('k-active').textContent = f.active;
+  $('k-active-s').textContent = `${run} running · ${q} queued`;
+  $('k-slots').textContent = `${f.slots.used} / ${f.slots.max}`;
+  $('k-slots-m').style.width = Math.min(100, f.slots.used / f.slots.max * 100) + '%';
+  $('k-slots-s').textContent = `work ${f.slots.work_used} / ${f.slots.work_max}` + (f.slots.queued ? ` · ${f.slots.queued} queued` : '');
+  const ch = f.cache_hit || {};
+  $('k-cache').textContent = pct(ch.today);
+  $('k-cache-m').style.width = ((ch.today ?? 0) * 100) + '%';
+  $('k-cache-s').textContent = `7 days ${pct(ch.d7)} · reads ÷ all input`;
+  const m = f.memory;
+  $('k-ram').textContent = m.free_pct == null ? '?' : m.free_pct + '%';
+  $('k-ram-m').style.width = (m.free_pct ?? 0) + '%';
+  $('k-ram-m').style.background = m.free_pct != null && m.free_pct < m.hold_pct ? 'var(--warn)' : 'var(--bar)';
+  $('k-ram-h').style.left = m.hold_pct + '%';
+  $('k-ram-s').textContent = (m.hold ? 'HOLDING new work' : `hold <${m.hold_pct}%`) +
+    (m.swap_total_mb ? ` · swap ${(m.swap_used_mb/1024).toFixed(1)}/${+(m.swap_total_mb/1024).toFixed(1)} GB` : '');
+  $('k-ram-s').title = `New work turns wait while free memory is below ${m.hold_pct}%. Swap used/total.`;
+}
+
+let showAll = false;
+function table(f) {
+  const recent = s => s.state !== 'idle' || (s.last_activity && Date.now() - new Date(s.last_activity) < 6 * 3600e3);
+  const hidden = f.sessions.filter(s => !recent(s)).length;
+  const rows = showAll ? f.sessions : f.sessions.filter(recent);
+  $('more').style.display = hidden ? 'inline-block' : 'none';
+  $('more').textContent = showAll ? 'Hide idle sessions quiet for 6 h+' : `Show ${hidden} idle session${hidden == 1 ? '' : 's'} quiet for 6 h+`;
+  if (!rows.length) { $('rows').innerHTML = '<tr><td colspan="9" class="empty">No sessions right now.</td></tr>'; return; }
+  $('rows').innerHTML = rows.map(s => {
+    const where = [s.workspace, s.repo && s.repo !== s.workspace ? s.repo : null].filter(Boolean).join(' · ');
+    const co = s.checkout ? s.checkout.split('/').pop() : '';
+    return `<tr>
+      <td class="c-state"><span class="pill p-${esc(s.state)}">${esc(s.state)}</span>${s.why ? `<div class="mini">${esc(s.why)}</div>` : ''}</td>
+      <td class="c-name"><div class="nm">${esc(s.name || s.claude_sid || s.bridge_id)}</div>
+        <div class="mini"><span class="kind">${esc(s.kind === 'other' ? 'your own' : s.kind.replace('bridge-', 'bridge · '))}</span> ${esc(s.bridge_id || (s.claude_sid||'').slice(0,8))}</div></td>
+      <td class="opt">${esc(where || '–')}${co ? `<div class="mini">${esc(co)}</div>` : ''}</td>
+      <td class="opt">${ago(s.started)}${s.deadline ? `<div class="mini">${until(s.deadline)}</div>` : ''}</td>
+      <td class="c-last"><span class="ph">active </span>${ago(s.last_activity)}</td>
+      <td class="num c-today">${usd(s.cost_today)}<span class="ph"> today</span></td><td class="num opt">${usd(s.cost_total)}</td>
+      <td class="num opt"><span class="tokd" data-tip="${esc(tokTip(s.token_detail))}">${tok(s.tokens)}</span></td>
+      <td class="num c-stop">${s.stoppable ? `<button class="stop" data-id="${esc(s.bridge_id)}" data-name="${esc(s.name)}">Stop</button>` : ''}</td></tr>`;
+  }).join('');
+  $('repos').innerHTML = f.repos.map(r => `<span class="chip">${esc(r.repo)}: <b>${r.work}</b> / ${r.max} work turns</span>`).join('');
+}
+
+async function getJSON(u) { const r = await fetch(u, {cache: 'no-store'}); if (!r.ok) throw new Error(r.status); return r.json(); }
+
+async function refresh() {
+  try {
+    const q = d => d ? `&days=${d}` : '';
+    const [f, d, ws, rp, ss, hr] = await Promise.all([getJSON('/api/fleet'), getJSON('/api/costs?group=day&days=14'),
+      getJSON('/api/costs?group=workspace' + q(range.ws)), getJSON('/api/costs?group=repo' + q(range.repo)),
+      getJSON('/api/costs?group=session&days=7'), getJSON('/api/costs?group=hour')]);
+    const sig = JSON.stringify([f, d.rows, ws.rows, rp.rows, ss.rows.slice(0, 6), hr.rows]).replace(/"(now|age_s)":[^,}]*/g, '');
+    const m = f.meter;
+    $('fdot').className = 'dot' + (f.worker !== 'ok' ? ' bad' : m.stale || m.backfilling ? ' stale' : '');
+    $('fresh').textContent = (m.last_scan ? `meter ${ago(m.last_scan)}` : 'meter has not run yet') + ` · ${m.files ?? 0} transcripts` +
+      (f.worker !== 'ok' ? ' · Worker unreachable' : '');
+    const warn = [];
+    if (m.backfilling) warn.push(`Counting history: ${m.progress ? `${m.progress[0].toLocaleString()} of ${m.progress[1].toLocaleString()}` : 'the first'} transcripts read. Costs appear when the first full pass finishes (about a minute or two); nothing below is partial.`);
+    if (m.stale) warn.push(m.last_scan ? `The meter last ran ${ago(m.last_scan)}; costs may be behind.` : 'The meter has not finished its first pass yet.');
+    if (f.worker !== 'ok') warn.push('The bridge Worker is out of reach: bridge sessions and Stop are unavailable.');
+    $('banner').style.display = warn.length ? 'block' : 'none';
+    $('banner').textContent = warn.join(' ');
+    if (sig === last) return;  // nothing changed: leave the DOM alone (no flicker)
+    last = sig;
+    kpis(f); table(f); daily(d.rows); hourly(hr.rows);
+    const gtip = r => `${r.other ? r.names : r.key}: ${usd(r.cost)} · ${r.sessions} sessions · ${tok(r.tokens)} tokens`;
+    bars($('by-ws'), fold(ws.rows, 6), {tip: gtip});
+    bars($('by-repo'), fold(rp.rows, 6), {tip: gtip});
+    bars($('by-session'), ss.rows, {n: 6, label: r => `${r.name || r.key.slice(0, 8)} · ${r.repo}`,
+      tip: r => `${r.kind} · ${r.workspace} · ${tok(r.tokens)} tokens`});
+  } catch (e) {
+    $('fdot').className = 'dot bad'; $('fresh').textContent = 'fleet server not answering';
+  }
+}
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button.stop');
+  if (b) {
+    if (!confirm(`Stop "${b.dataset.name}" (${b.dataset.id})?\n\nThis ends the session at the bridge; the Mac stops its turn within about a minute. It cannot be resumed from Duet.`)) return;
+    b.disabled = true;
+    const r = await fetch(`/api/sessions/${encodeURIComponent(b.dataset.id)}/stop`, {method: 'POST', headers: {'X-Fleet-Token': CSRF}});
+    const j = await r.json().catch(() => ({}));
+    toast(r.ok ? `Ended ${b.dataset.id}. The runner stops it within ~60 s.` : `Not stopped: ${j.error || r.status}`);
+    last = ''; refresh();
+    return;
+  }
+  if (e.target.id === 'more') { showAll = !showAll; last = ''; refresh(); return; }
+  const s = e.target.closest('.seg button');
+  if (s) {
+    s.parentNode.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === s));
+    range[s.parentNode.dataset.for] = +s.dataset.d; last = ''; refresh();
+  }
+});
+function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; setTimeout(() => el.style.display = 'none', 5000); }
+document.addEventListener('mousemove', e => {
+  const t = e.target.closest('[data-tip]'), tip = $('tip');
+  if (!t) { tip.style.display = 'none'; return; }
+  tip.textContent = t.dataset.tip; tip.style.display = 'block';
+  tip.style.left = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+});
+addEventListener('resize', () => { last = ''; refresh(); });
+refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>

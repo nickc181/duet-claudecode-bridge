@@ -16,6 +16,10 @@
   ledger or in a workspace's bridge turns become reports for Duet, or wake the open session that owns the branch.
   Read-only `gh` and local files only; rules, cooldowns, hourly and daily limits, a kill switch and a dry run. Guide:
   [docs/EVENTS.md](docs/EVENTS.md).
+- Fleet page and cost meter (`mac/fleet.py`): every session's state and queue reason, API list-price cost per
+  session, day, workspace and repo, and a Stop button, on http://127.0.0.1:8791 (loopback only). Reads the runner's and
+  Claude Code's files; writes only its own database and log. Optional launchd job from
+  `mac/launchd/com.example.duet-bridge.fleet.plist.template`. Guide: [docs/FLEET.md](docs/FLEET.md).
 
 ### Fixes
 
