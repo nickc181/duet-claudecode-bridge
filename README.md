@@ -51,7 +51,7 @@ Your Mac only makes outbound calls. Nothing on the internet can call it.
 
 ```
 python3 -m pytest -q mac/tests                       # runner (no network, temp config, no launchd)
-cd worker && node --test test/readers.test.mjs       # mailbox read state (Node 22.18+ / 24, no install)
+cd worker && node --test test/*.test.mjs            # mailbox read state, signed approvals (Node 22.18+ / 24, no install)
 node test/stop-hook.mjs                              # Stop hook (no Worker needed)
 ```
 

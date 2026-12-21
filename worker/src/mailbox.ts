@@ -47,7 +47,13 @@ export interface Message {
   created_at: string;
   taken_at: string | null;
   read_at: string | null;
+  // A signed approval (src/approval.ts) rides only on a to_code message, for the Mac. Absent on every other message.
+  approval_token?: string;
+  approval_quote?: string;
 }
+
+// A to_code message's own id, signed approval and verbatim quote, made before it is stored (src/mcp.ts).
+export interface Signed { id: string; token: string; quote: string }
 
 export interface Command {
   id: string;
@@ -85,10 +91,17 @@ const PRUNE_EVERY_MS = 60 * 60 * 1000;
 const now = () => new Date().toISOString();
 const clip = (s: string) => (s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) + "\n[truncated]" : s);
 
-function newId(prefix: string): string {
+export function newId(prefix: string): string {
   const rand = crypto.getRandomValues(new Uint8Array(3));
   const hex = [...rand].map((b) => b.toString(16).padStart(2, "0")).join("");
   return `${prefix}-${Date.now().toString(36)}-${hex}`;
+}
+
+// A stored message without the approval columns when it has no approval, so every unsigned message keeps its old shape.
+function bare<T extends Partial<Message>>(m: T): T {
+  if (!m) return m;
+  const { approval_token, approval_quote, ...rest } = m;
+  return (approval_token ? { ...rest, approval_token, approval_quote } : rest) as T;
 }
 
 export class Mailbox extends DurableObject {
@@ -132,6 +145,10 @@ export class Mailbox extends DurableObject {
       CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, result_id TEXT NOT NULL, created_at TEXT NOT NULL);
     `);
     migrateReaders(this.sql);
+    // Signed approvals: two nullable columns on messages; old rows keep NULL.
+    const cols = this.sql.exec("SELECT name FROM pragma_table_info('messages')").toArray().map((r) => String(r.name));
+    if (!cols.includes("approval_token")) this.sql.exec("ALTER TABLE messages ADD COLUMN approval_token TEXT");
+    if (!cols.includes("approval_quote")) this.sql.exec("ALTER TABLE messages ADD COLUMN approval_quote TEXT");
   }
 
   // The Mac asks for work every poll_secs. Without the indexes above and this trim, every ask read every old row
@@ -292,7 +309,9 @@ export class Mailbox extends DurableObject {
     return s;
   }
 
-  startHeadless(name: string, workspace: string, mode: SessionMode, firstMessage: string, requestId = ""):
+  // sessionId and signed are given when the first message carries an approval: the token names both ids.
+  startHeadless(name: string, workspace: string, mode: SessionMode, firstMessage: string, requestId = "",
+    sessionId?: string, signed?: Signed):
     { session: Session; message: Message; repeat?: true } {
     const key = requestId ? `ses:${requestId}` : null;
     const prior = this.earlier(key);
@@ -300,16 +319,16 @@ export class Mailbox extends DurableObject {
     if (old) {
       const first = this.sql.exec(
         "SELECT * FROM messages WHERE session_id=? AND dir='to_code' ORDER BY created_at LIMIT 1", old.id).toArray()[0] as unknown as Message;
-      return { session: old, message: first, repeat: true };
+      return { session: old, message: bare(first), repeat: true };
     }
     const s: Session = {
-      id: newId("ses"), kind: "headless", name: name.slice(0, 80) || "Duet session", workspace,
+      id: sessionId || newId("ses"), kind: "headless", name: name.slice(0, 80) || "Duet session", workspace,
       mode, focus: "", status: "open", claude_id: crypto.randomUUID(), turns: 0,
       created_at: now(), last_seen: now(), busy_since: null,
     };
     this.insertSession(s);
     this.remember(key, s.id);
-    return { session: s, message: this.sendToCode(s.id, firstMessage) };
+    return { session: s, message: this.sendToCode(s.id, firstMessage, "", signed) };
   }
 
   private insertSession(s: Session): void {
@@ -358,12 +377,12 @@ export class Mailbox extends DurableObject {
 
   // ---- messages ----
 
-  sendToCode(sessionId: string, body: string, requestId = ""): Message & { repeat?: true } {
+  sendToCode(sessionId: string, body: string, requestId = "", signed?: Signed): Message & { repeat?: true } {
     const key = requestId ? `msg:${sessionId}:${requestId}` : null;
     const prior = this.earlier(key);
     const old = prior ? this.getMessage(prior) : null;
-    if (old) return { ...old, repeat: true };
-    const m = this.insertMessage(sessionId, "to_code", body);
+    if (old) return { ...bare(old), repeat: true };
+    const m = this.insertMessage(sessionId, "to_code", body, signed);
     this.remember(key, m.id);
     this.sql.exec("UPDATE sessions SET last_seen=? WHERE id=?", now(), sessionId);
     this.pushToWindow(sessionId);
@@ -377,13 +396,14 @@ export class Mailbox extends DurableObject {
     return m;
   }
 
-  private insertMessage(sessionId: string | null, dir: Message["dir"], body: string): Message {
+  private insertMessage(sessionId: string | null, dir: Message["dir"], body: string, signed?: Signed): Message {
     const m: Message = {
-      id: newId("msg"), session_id: sessionId, dir, body: clip(body), created_at: now(), taken_at: null, read_at: null,
+      id: signed?.id || newId("msg"), session_id: sessionId, dir, body: clip(body), created_at: now(), taken_at: null, read_at: null,
+      ...(signed ? { approval_token: signed.token, approval_quote: signed.quote } : {}),
     };
     this.sql.exec(
-      "INSERT INTO messages (id,session_id,dir,body,created_at) VALUES (?,?,?,?,?)",
-      m.id, m.session_id, m.dir, m.body, m.created_at);
+      "INSERT INTO messages (id,session_id,dir,body,created_at,approval_token,approval_quote) VALUES (?,?,?,?,?,?,?)",
+      m.id, m.session_id, m.dir, m.body, m.created_at, signed?.token ?? null, signed?.quote ?? null);
     return m;
   }
 
@@ -428,7 +448,7 @@ export class Mailbox extends DurableObject {
     if (!row) return null;
     const messages = this.sql.exec(
       "UPDATE messages SET taken_at=? WHERE session_id=? AND dir='to_code' AND taken_at IS NULL RETURNING *",
-      now(), row.id).toArray() as unknown as Message[];
+      now(), row.id).toArray().map((r) => bare(r as unknown as Message));
     messages.sort((a, b) => a.created_at.localeCompare(b.created_at));
     return { session: row, messages };
   }
@@ -503,10 +523,10 @@ export class Mailbox extends DurableObject {
     const sockets = only ? [only] : this.freshSockets(sessionId);
     if (!sockets.length) return;
     const rows = this.sql.exec(
-      "SELECT id, body, created_at FROM messages WHERE session_id=? AND dir='to_code' AND taken_at IS NULL ORDER BY created_at",
+      "SELECT id, body, created_at, approval_token, approval_quote FROM messages WHERE session_id=? AND dir='to_code' AND taken_at IS NULL ORDER BY created_at",
       sessionId).toArray();
     for (const r of rows) {
-      const frame = JSON.stringify({ type: "message", id: r.id, body: r.body, created_at: r.created_at });
+      const frame = JSON.stringify({ type: "message", ...bare(r as unknown as Message) });
       for (const ws of sockets) {
         try { ws.send(frame); } catch { /* a closing socket; the message stays queued */ }
       }

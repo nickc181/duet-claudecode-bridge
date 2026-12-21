@@ -99,7 +99,7 @@ Runner and unit tests need no install and no network:
 
 ```
 python3 -m pytest -q mac/tests
-cd worker && node --test test/readers.test.mjs && node test/stop-hook.mjs
+cd worker && node --test test/*.test.mjs && node test/stop-hook.mjs
 ```
 
 The Worker end-to-end tests run against a local `wrangler dev`. Pick a free port:
@@ -112,6 +112,8 @@ PORT=18787 npm run dev                                   # terminal 1: fresh loc
 BRIDGE_URL=https://localhost:18787 npm test              # terminal 2
 BRIDGE_URL=https://localhost:18787 node test/channel.mjs
 npm run check                                            # type-check
+npm run approval:testkey                                 # optional: a THROWAWAY signing key into .dev.vars, then restart dev and
+APPROVAL_PUBKEY=<printed key> BRIDGE_URL=https://localhost:18787 node test/e2e-approvals.mjs   # (see the file for the off run)
 ```
 
 Each `npm test` run ends with a 15-minute sign-in lock, so restart `npm run dev` before the next run.

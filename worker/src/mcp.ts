@@ -1,7 +1,9 @@
 // The MCP endpoint. Stateless Streamable HTTP: every POST carries JSON-RPC and gets a JSON reply.
 // No server-to-client stream, so GET and DELETE answer 405.
 import type { Env } from "./index";
-import type { JobStatus, Mailbox } from "./mailbox";
+import type { JobStatus, Mailbox, Signed } from "./mailbox";
+import { newId } from "./mailbox";
+import { ApprovalError, approvalSummary, importSigningKey, mintApproval, parseApproval, signingRefusal } from "./approval";
 import { INSTRUCTIONS, SERVER_INFO, STATUSES, SUPPORTED_VERSIONS, tools } from "./catalog";
 import { readerId } from "./readers";
 
@@ -45,6 +47,26 @@ function bool(args: Record<string, unknown>, key: string, dflt: boolean): boolea
   const v = args[key];
   return typeof v === "boolean" ? v : dflt;
 }
+
+// An approval Duet attached, checked and signed for a message whose ids already exist; null when there is none.
+// Any problem throws, so nothing is queued.
+async function signFor(env: Env, args: Record<string, unknown>, at: { ws: string; sid: string; mid: string }): Promise<Signed | null> {
+  if (args.approval === undefined || args.approval === null) return null;
+  const refusal = signingRefusal(env);
+  if (refusal) throw new ToolError(refusal);
+  try {
+    const input = parseApproval(args.approval);
+    const key = await importSigningKey(env.APPROVAL_SIGNING_KEY!);
+    const { token } = await mintApproval(key, env.APPROVAL_KID!.trim(), input, at);
+    return { id: at.mid, token, quote: input.quote };
+  } catch (e) {
+    if (e instanceof ApprovalError) throw new ToolError(e.message);
+    throw e;
+  }
+}
+
+// Duet hears which token its approval became, never the token.
+const summary = (m: { approval_token?: string }) => (m.approval_token ? approvalSummary(m.approval_token) : undefined);
 
 async function callTool(env: Env, name: string, args: Record<string, unknown>) {
   const box = mailbox(env);
@@ -96,9 +118,12 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>) {
       // WORK_WORKSPACES limits work mode here; the Mac keeps its own list (work_workspaces) and forces read mode elsewhere.
       if (mode === "work" && !workWorkspaces(env, workspaces).includes(workspace)) throw new ToolError(`Work mode is not enabled for '${workspace}' on this bridge (WORK_WORKSPACES). Start the session in read mode.`);
       const ms = wait(args);
-      const { session, repeat } = await box.startHeadless(str(args, "name"), workspace, mode, str(args, "message"), rid(args));
+      const name = str(args, "name"), first = str(args, "message");
+      const sid = newId("ses");
+      const signed = await signFor(env, args, { ws: workspace, sid, mid: newId("msg") });
+      const { session, message, repeat } = await box.startHeadless(name, workspace, mode, first, rid(args), sid, signed ?? undefined);
       const replies = ms ? await box.waitForDuet(session.id, ms, true, 20) : [];
-      return text({ session: view(session), repeat, replies, note: replies.length ? undefined : "The Mac will answer in its next turn. Call read_messages with this session_id." });
+      return text({ session: view(session), repeat, approval: summary(message), replies, note: replies.length ? undefined : "The Mac will answer in its next turn. Call read_messages with this session_id." });
     }
     case "send_message": {
       const id = str(args, "session_id");
@@ -106,13 +131,15 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>) {
       if (!s) throw new ToolError("No session has that id. Call list_sessions.");
       if (s.status === "ended") throw new ToolError("That session has ended. Start a new one with start_session.");
       const ms = wait(args);
-      const m = await box.sendToCode(id, str(args, "text"), rid(args));
+      const body = str(args, "text");
+      const signed = await signFor(env, args, { ws: s.workspace, sid: id, mid: newId("msg") });
+      const m = await box.sendToCode(id, body, rid(args), signed ?? undefined);
       const replies = ms ? await box.waitForDuet(id, ms, true, 20) : [];
       const live = s.kind === "live" ? (await box.listSessions(false, 50)).find((r) => r.id === id)?.connected : null;
       const note = replies.length ? undefined
         : live === false ? "The window is not connected right now. It gets the message when it reconnects."
         : "No answer yet. Call read_messages with this session_id.";
-      return text({ sent: m.id, repeat: m.repeat, replies, note });
+      return text({ sent: m.id, repeat: m.repeat, approval: summary(m), replies, note });
     }
     case "read_messages": {
       const id = str(args, "session_id", false) || null;

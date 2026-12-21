@@ -40,6 +40,9 @@ jobs:
         working-directory: worker
       - run: npm run test:reads
         working-directory: worker
+      - name: Worker unit tests
+        working-directory: worker
+        run: node --test test/*.test.mjs
       - name: Write dev-only Worker settings
         working-directory: worker
         run: printf 'OWNER_PASSPHRASE=dev-only-passphrase\nBRIDGE_TOKEN=dev-only-bridge-token\nPUBLIC_URL=https://localhost:8787\n' > .dev.vars

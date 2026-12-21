@@ -3,6 +3,8 @@
 // Secrets (set with `wrangler secret put`, never in this file):
 //   OWNER_PASSPHRASE  the passphrase on the sign-in page
 //   BRIDGE_TOKEN      the bearer token the Mac checker sends to /bridge/*
+//   APPROVAL_SIGNING_KEY  optional: Ed25519 private key for signed approvals (src/approval.ts); needs var APPROVAL_KID too.
+//                     Unset (the default): signed approvals are off and an approval argument is refused.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "duet-bridge",

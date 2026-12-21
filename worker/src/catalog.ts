@@ -23,6 +23,26 @@ export const STATUSES = ["queued", "running", "done", "failed", "cancelled"];
 const REQUEST_ID =
   "Optional. A new random id for this call. If you send the same call again, use the same request_id: the bridge returns the first result and does not queue the task twice.";
 
+// Optional on start_session and send_message: the user's own approval for one action, signed by the bridge for the Mac.
+const APPROVAL = {
+  type: "object",
+  description:
+    "Optional. Carries the user's own approval for one specific action to Claude Code, signed by the bridge. The quote must be the user's verbatim words; the call is refused, and nothing is sent, when signing is not set up on the bridge.",
+  properties: {
+    source_message_id: { type: "string", pattern: "^[A-Za-z]{1,20}_[A-Za-z0-9]{10,80}$", description: "The id of the user's message that gave the approval." },
+    action: { type: "string", minLength: 1, maxLength: 500, description: "The one action the user approved, in plain words." },
+    quote: { type: "string", minLength: 1, maxLength: 4000, description: "The user's approving words, verbatim." },
+    scope: {
+      type: "array", maxItems: 10,
+      items: { type: "string", minLength: 1, maxLength: 300, pattern: "^[A-Za-z][A-Za-z0-9_]*\\([^*]+\\)$" },
+      description: "Optional. Exact rules the approval covers, each Tool(argument), such as Bash(git push -u origin feat/x). No '*'.",
+    },
+    channel: { type: "string", minLength: 1, maxLength: 101, description: "Optional. The channel the user approved in; a leading '#' is dropped and it is lowercased." },
+  },
+  required: ["source_message_id", "action", "quote"],
+  additionalProperties: false,
+};
+
 export function tools(workspaces: string[]) {
   return [
     {
@@ -149,6 +169,7 @@ export function tools(workspaces: string[]) {
           },
           wait_seconds: { type: "integer", minimum: 0, maximum: 45, default: 0, description: "Hold the call this long for the first answer." },
           request_id: { type: "string", maxLength: 100, description: REQUEST_ID },
+          approval: APPROVAL,
         },
         required: ["name", "message"],
         additionalProperties: false,
@@ -167,6 +188,7 @@ export function tools(workspaces: string[]) {
           text: { type: "string", description: "The message." },
           wait_seconds: { type: "integer", minimum: 0, maximum: 45, default: 0 },
           request_id: { type: "string", maxLength: 100, description: REQUEST_ID },
+          approval: APPROVAL,
         },
         required: ["session_id", "text"],
         additionalProperties: false,

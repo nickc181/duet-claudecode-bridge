@@ -19,6 +19,8 @@ export interface Env {
   WORK_WORKSPACES?: string;
   OWNER_PASSPHRASE: string;
   BRIDGE_TOKEN: string;
+  APPROVAL_SIGNING_KEY?: string;  // secret: Ed25519 private key for signed approvals (src/approval.ts)
+  APPROVAL_KID?: string;          // var: the key's id, written into every token
 }
 
 const defaultHandler = {
