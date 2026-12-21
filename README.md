@@ -51,6 +51,8 @@ Then follow [docs/SETUP.md](docs/SETUP.md).
 - [docs/SIGNED-APPROVALS.md](docs/SIGNED-APPROVALS.md): optional Worker-signed approvals for work turns.
 - [docs/EVENTS.md](docs/EVENTS.md): optional event triggers (CI, merged PRs, repeated failures) as reports or wakes.
 - [docs/FLEET.md](docs/FLEET.md): the local fleet page and cost meter.
+- [docs/MULTI-MACHINE.md](docs/MULTI-MACHINE.md): optional routing between several runners (a second Mac, Linux),
+  per-runner tokens, and the double-click kit in `kit/second-machine/`.
 - [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Layout

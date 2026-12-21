@@ -7,7 +7,11 @@ Get the code first: `git clone https://github.com/<owner>/duet-claudecode-bridge
 ## What you need
 
 - [Claude Code](https://claude.com/claude-code), installed and signed in (`claude` on your PATH).
-- Python 3.11 or later (the runner uses `tomllib`).
+- Python 3.11 or later (the runner uses `tomllib`). If you install it from python.org on macOS, run
+  `Install Certificates.command` once (in `/Applications/Python 3.x/`, double-click it in Finder). That installer ships
+  Python without CA certificates, and until the command has run the runner fails on start with a `URLError`
+  (`SSL: CERTIFICATE_VERIFY_FAILED`) on its first call to the Worker. Homebrew's Python does not need this. Check:
+  `python3 -c "import urllib.request; urllib.request.urlopen('https://cloudflare.com')"` prints nothing when it works.
 - Node.js 20 or later for the Worker tooling. Node 22.18+ or 24 also runs the unit tests without installing anything.
 - A Cloudflare account (the free plan is enough) and a claude.ai plan with Claude Duet and custom connectors.
 - macOS. Windows 10/11 also works with the scripts in `windows/`. Background sessions there are less tested.
@@ -62,6 +66,10 @@ Work mode is off everywhere until you turn it on, on both sides:
 - **Relayed approvals:** `relayed_approval = true` in a profile. Approvals are logged to `~/Library/Logs/duet-bridge/relayed-approvals.jsonl`, or to `DUET_BRIDGE_APPROVALS_LOG` if you set it.
 
 Optional keys: `auto_worktree_repos`, `lanes_dir` (default `~/duet-worktrees`), `repo_work_max`, `max_work_parallel`, `work_min_free_pct`, `timezone` (an IANA name for continue mode, default UTC), and `[mcp_servers.*]` (the only MCP servers a read-mode session loads). Kill switches (upstream): `allow_work_mode = false` refuses every work turn, `allow_open_on_mac = false` never opens a terminal window. Environment overrides: `DUET_BRIDGE_TOKEN` (the token itself, e.g. from a secret-manager wrapper; removed from child processes), `DUET_BRIDGE_CONFIG`, `DUET_BRIDGE_URL`, `DUET_BRIDGE_TOKEN_FILE`, `DUET_BRIDGE_TZ` and `DUET_BRIDGE_BACKUP_DIR`.
+
+More than one machine (a second Mac or a Linux box serving the same Worker): see
+[MULTI-MACHINE.md](MULTI-MACHINE.md). It is off unless the Worker sets `MULTI_RUNNER`; `runner_id` and `state_dir`
+in `config.toml` only matter then.
 
 ## 3. Connect claude.ai
 
@@ -119,5 +127,8 @@ npm run check                                            # type-check
 npm run approval:testkey                                 # optional: a THROWAWAY signing key into .dev.vars, then restart dev and
 APPROVAL_PUBKEY=<printed key> BRIDGE_URL=https://localhost:18787 node test/e2e-approvals.mjs   # (see the file for the off run)
 ```
+
+Multi-machine routing end to end (two real runners with a stub `claude`, plain http on 127.0.0.1): see the Tests
+section of [MULTI-MACHINE.md](MULTI-MACHINE.md).
 
 Each `npm test` run ends with a 15-minute sign-in lock, so restart `npm run dev` before the next end-to-end script (`channel.mjs`, `e2e-readers.mjs` and `e2e-approvals.mjs` all sign in first).
