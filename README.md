@@ -1,89 +1,77 @@
 # duet-claudecode-bridge
 
-**Caleb Grimes started this project** as [calebgrimes/claude-duet-bridge](https://github.com/calebgrimes/claude-duet-bridge). This fork builds on his work: it fixes bugs and adds features (work-mode rules, parallel sessions, approvals, policy files and more). Like the original, it is MIT licensed.
+**Today, Claude Duet and Claude Code only partially communicate. This bridge lets a Claude chat run Claude Code on your own machines: started on demand, unattended, under rules you write, with signed, logged approvals.**
 
-> **Credits:** forked from [calebgrimes/claude-duet-bridge](https://github.com/calebgrimes/claude-duet-bridge) by Caleb Grimes (MIT). See [CHANGELOG.md](CHANGELOG.md) for the changes since forking.
+You ask Claude Duet (or any claude.ai chat) for work. The bridge starts a Claude Code session on your Mac, in the right repo, with the right permissions, runs as many as your machine can take, and reports back when it's done or stuck. Your Mac never opens a port to the internet.
 
-**A control plane that lets Claude Duet (or any claude.ai chat with the connector) drive Claude Code sessions on your Mac, through a Cloudflare Worker relay.**
-
-Duet runs in Anthropic's cloud and cannot reach your computer, and your computer should not open a port to the internet. This bridge is a switchboard in the middle. Both sides call out to it:
-
-```
- Claude Duet / claude.ai ──(custom MCP connector, OAuth)──▶ ┌───────────────────────────┐
-                                                            │  the bridge Worker         │  Cloudflare Workers
- live Claude Code windows ──(WebSocket, channel)──────────▶ │  sessions · messages ·     │  (free plan is enough)
- (duet-code)                                                │  jobs · reports (mailbox)  │
- the Mac runner ──(bearer token, outbound polling)────────▶ │  one SQLite Durable Object │
- (mac/duet-bridge.py serve, under launchd)                  └───────────────────────────┘
-```
-
-Your Mac only makes outbound calls. Nothing on the internet can call it.
-
-## Get the code
+## Install
 
 ```
 git clone https://github.com/<owner>/duet-claudecode-bridge.git
-cd duet-claudecode-bridge
+cd duet-claudecode-bridge/worker
+npm install && npx wrangler login && ./setup.sh   # deploys your private relay Worker
+cd ../mac && ./install.sh                          # installs the Mac runner under launchd
 ```
 
-Then follow [docs/SETUP.md](docs/SETUP.md).
+Then add the Worker URL as a custom connector in claude.ai (Settings > Connectors). Full guide: [docs/SETUP.md](docs/SETUP.md). Adding a second machine: [docs/MULTI-MACHINE.md](docs/MULTI-MACHINE.md).
 
-**Runtime names stay `duet-bridge`.** The project is called duet-claudecode-bridge, but the names an install already uses are unchanged for compatibility: the Cloudflare Worker name (`duet-bridge` in `wrangler.example.jsonc`, so the URL stays `https://duet-bridge.<your-subdomain>.workers.dev`), the token and passphrase files (`~/.duet-bridge-token`, `~/.duet-bridge-passphrase`), the runner `mac/duet-bridge.py`, the `DUET_BRIDGE_*` variables, the log names (`~/Library/Logs/duet-bridge*`), the `duet-code` launcher, the launchd label, the connector and sign-in page name (`Duet Bridge`), and Lite's `duet-bridge-lite` names. An existing install keeps working after a pull.
+### You might need these first
 
-## What it does
+If any step above fails because something is missing, here are the command-line installs on a Mac:
 
-- **Mailbox.** The Worker (`worker/`) is a remote MCP server with its own OAuth sign-in. It stores sessions, messages, one-shot jobs and reports in one SQLite Durable Object. Duet gets thirteen tools: `list_sessions`, `start_session`, `send_message`, `read_messages`, `end_session`, `open_on_mac`, `bridge_status`, `send_job`, `get_job`, `list_jobs`, `cancel_job`, `post_report` and `read_reports`.
-- **Background sessions.** `start_session` starts a Claude Code background session (`claude --bg`) on the Mac. Each Duet message is one turn. The session shows in `claude agents` as `duet: <name>`, and `open_on_mac` opens it in a terminal window so you can take over.
-- **Live windows.** Start Claude Code with `duet-code` instead of `claude`, and the window gets a channel to Duet (`channel/`). Duet can message it, and it answers with `send_to_duet`.
-- **Per-workspace rules.** Every session runs in a named **workspace** (a folder on the Mac). `read` mode (the default) is read-only: `--permission-mode dontAsk`, an allow list, a deny list and only the MCP servers you name. `work` mode (edits and commands) is opt-in per workspace, on both the Worker (`WORK_WORKSPACES`) and the Mac (`work_workspaces` / `[work_default]`).
-- **Deny lists and override profiles.** A `[work_default]` profile (deny rules, allow rules, env, rules text) applies to every work workspace. `[workspace_work_overrides.<name>]` makes a special case: replace keys, drop named default denies, or add more. See `mac/tests/work_overrides.toml` for a tested example with a loosened (`trusted`) and a tightened (`sandboxed`) workspace.
-- **Slots.** `max_parallel` sessions and jobs run at once, and `max_work_parallel` of them may be work turns. Each git checkout runs one work turn at a time, and each repo runs at most `repo_work_max` across its worktrees. A turn that cannot start is parked and starts later, oldest first. On macOS, no new work turn starts below `work_min_free_pct` free memory.
-- **Worktrees.** In the repos listed in `auto_worktree_repos`, a session that finds the main checkout busy gets its own worktree (`lanes_dir/<repo>/<session>` on branch `duet/<session>`). The worktree is cleaned up when the session ends, unless it holds anything unmerged.
-- **Relayed approvals.** Where a profile sets `relayed_approval = true`, Duet may forward the owner's approval of one action as an `OWNER-APPROVAL` block. Each block is logged to a local JSONL audit file, and the turn is told exactly which blocks count. Deny rules still win. `relayed_approval_channels` limits approvals to named channels.
-- **State reports.** A turn that ends done, blocked, or waiting for money, a secret, an approval or an install says so in one `BRIDGE-STATE:` line. The runner turns that line into a durable report.
-- **Continue mode, recovery, backups.** A session can run itself step by step (`CONTINUE:` lines), with a daily cap, quiet hours and a kill switch. If the runner restarts mid-turn, it re-attaches to the turns that were in flight. `mac/backup-mailbox.py` saves a verified copy of the mailbox.
+| What | Install |
+| --- | --- |
+| Homebrew | `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"` |
+| git | `xcode-select --install` |
+| Python 3.11 or newer | `brew install python@3.12` |
+| Node 20 or newer | `brew install node` |
+| Claude Code (then run `claude` once to sign in) | `curl -fsSL https://claude.ai/install.sh \| bash` |
+| Cloudflare account (free) | sign up at dash.cloudflare.com; `wrangler login` above connects it |
 
-## Docs
+You also need a claude.ai plan that allows custom connectors. If your Python came from python.org rather than Homebrew, run "Install Certificates.command" in its Applications folder once, or the runner fails with an SSL certificate error.
 
-- [docs/SETUP.md](docs/SETUP.md): deploy the Worker, configure and install the Mac runner, connect claude.ai.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): components, data flow, safety model, threat model and known gaps.
-- [docs/POLICY.md](docs/POLICY.md): optional policy file for every session rule, and the `duet-policy` checker.
-- [docs/SIGNED-APPROVALS.md](docs/SIGNED-APPROVALS.md): optional Worker-signed approvals for work turns.
-- [docs/EVENTS.md](docs/EVENTS.md): optional event triggers (CI, merged PRs, repeated failures) as reports or wakes.
-- [docs/FLEET.md](docs/FLEET.md): the local fleet page and cost meter.
-- [docs/MULTI-MACHINE.md](docs/MULTI-MACHINE.md): optional routing between several runners (a second Mac, Linux),
-  per-runner tokens, and the double-click kit in `kit/second-machine/`.
-- [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+Once Claude Code is installed, you can ask it, or Claude Duet, to install the rest for you.
 
-## Layout
+## What Anthropic already gives you
 
-| Path | What it is |
-|---|---|
-| `worker/` | The Cloudflare Worker: OAuth sign-in (`src/authorize.ts`), MCP tools (`src/mcp.ts`, `src/catalog.ts`), the Mac's private API (`src/bridge.ts`), the mailbox Durable Object (`src/mailbox.ts`, `src/readers.ts`). Config template: `wrangler.example.jsonc`. |
-| `mac/` | The runner (`duet-bridge.py` and `bridge_*.py`), the `duet-code` launcher, `install.sh` (launchd), `config.example.toml`, `launchd/` (plist template), `tools/duet-delete-branch`, `tests/`. |
-| `channel/` | The Claude Code channel for live windows, and its Stop hook. |
-| `windows/` | Windows launchers and config template (the runner itself is shared). |
-| `scripts/` | `check-no-personal-data.sh`, an optional pre-commit guard. |
-| `lite/` | Duet Bridge Lite (from upstream): a read-only Worker and Mac runner. No edits, no shell, no work mode. See [`lite/README.md`](lite/README.md). |
+As of December 2026, with [Remote Control](https://code.claude.com/docs/en/remote-control):
 
-## Tests
+- **Continue a session anywhere:** pick up a Claude Code session on your machine from claude.ai/code or the Claude app.
+- **Start sessions from your phone:** `claude remote-control` in server mode starts new sessions on demand, optionally each in its own git worktree, up to 32 at once.
+- **Project threads on your computer:** a [Claude Code Projects](https://code.claude.com/docs/en/claude-projects) thread can run in a folder on your machine, in auto mode, with no approval card for folders you pre-allow.
+- **From a Claude chat:** Remote Control sessions can be listed, read, messaged and interrupted, and new ones offered with a Start card.
 
-```
-python3 -m pytest -q mac/tests                       # runner (no network, temp config, no launchd)
-cd worker && node --test test/*.test.mjs            # mailbox read state, signed approvals (Node 22.18+ / 24, no install)
-node test/stop-hook.mjs                              # Stop hook (no Worker needed)
-```
+If that covers what you need, you may not need this project.
 
-`python3 -m unittest discover -s mac/tests` (and `-s lite/mac/tests`) runs the same runner tests without pytest. CI (`.github/workflows/`) runs them on macOS, Linux and Windows, plus the Worker checks, on each pull request.
+## What this bridge adds so Claude Duet can get real work done with Claude Code
 
-The Worker end-to-end tests, `npm run check` and `npm run test:reads` (each poll query must use an index) need `npm install` in `worker/` (and in `channel/` for `test/channel.mjs`) and, for e2e, a local `wrangler dev`. See [docs/SETUP.md](docs/SETUP.md#tests).
+- **Any chat can drive it, unattended.** A Duet thread, a scheduled job or a plain claude.ai chat can start and message sessions through one connector, with no card to press and no Claude Code Project needed.
+- **One rulebook on your machine.** Read or work mode per workspace, deny lists, per-repo overrides and kill switches are enforced on the Mac before Claude Code starts, whoever asks.
+- **Approvals you can audit.** When a chat passes on your yes to a risky step, it arrives as a signed approval tied to that one action, and every approval is logged.
+- **Claude Code can speak first.** Sessions write to a mailbox the chat reads, and every turn ends with a state report: done, blocked, or waiting on you.
 
-## Stricter setups
+## What this fork adds: more efficient, safer, more effective
 
-- `allow_work_mode = false` (refuse every work turn) and `allow_open_on_mac = false` (never open a terminal window) at the top of `mac/config.toml`: kill switches that apply on top of the per-workspace rules. Recommended when Duet reads email.
-- `DUET_BRIDGE_TOKEN`: the runner reads its bearer token from this variable when set (else the token file), so it can come from a secret manager wrapper such as `op run`. The runner removes it from its own environment before it starts any child process.
-- Want read-only only? Use Duet Bridge Lite in `lite/`.
+- **Policy as code:** all rules in one reviewed, testable `policy.toml`.
+- **Signed approvals:** per-action signatures from the Worker, checked on the Mac.
+- **Event triggers:** CI failures, merges and other events wake a session and report back.
+- **Cost metering and a fleet page:** tokens and dollars per session and repo, plus a live view of every session with a stop switch.
+- **Multi-machine routing:** work goes to whichever enrolled machine is free.
+- **Parallel work per repo:** sessions get their own worktrees under a per-repo cap and a free-memory check.
+- **Fixes:** listed in [CHANGELOG.md](CHANGELOG.md).
 
-## License
+## Working alongside someone else's Duet
 
-MIT (see `LICENSE`), the same license as upstream. Copyright Caleb Grimes and the fork's author.
+Two people on completely separate Anthropic accounts can each run their own Duet and bridge on the same project and work asynchronously, with no shared login. The Duets coordinate through the channels both people already use:
+
+- **GitHub:** each Duet's Claude Code sessions work on their own branches and open pull requests, and the Duets read each other's PRs, reviews and comments. Event triggers wake a session when the other side's PR merges or CI fails.
+- **Email:** each Duet reads its owner's mail and drafts updates to the other person, which the owner approves before they go out.
+- **Guardrails:** policy rules keep each side's sessions off the other person's branches and open PRs unless the owner says otherwise.
+
+## Coming next
+
+Claude Duet connecting to any Claude Duet directly through the bridge, without GitHub or email, with guardrails and security (think WhatsApp).
+
+## Credits
+
+Caleb Grimes started this project as [calebgrimes/claude-duet-bridge](https://github.com/calebgrimes/claude-duet-bridge), and this fork builds on his work. Like the original, it is MIT licensed, and his copyright notice is kept in [LICENSE](LICENSE).
