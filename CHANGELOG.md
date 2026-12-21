@@ -28,6 +28,17 @@
   session, day, workspace and repo, and a Stop button, on http://127.0.0.1:8791 (loopback only). Reads the runner's and
   Claude Code's files; writes only its own database and log. Optional launchd job from
   `mac/launchd/com.example.duet-bridge.fleet.plist.template`. Guide: [docs/FLEET.md](docs/FLEET.md).
+- Multi-machine routing (off unless the Worker sets `MULTI_RUNNER`): several runners (a second Mac, Linux, or two
+  runner processes on one machine) serve one Worker. New sessions go to the least busy runner that has the workspace;
+  a session stays on the runner that holds its conversation; a silent runner's turn is kept and delivered when it
+  returns, not failed. Optional per-runner tokens (`RUNNER_TOKENS`), `MULTI_RUNNER_HOME` for sessions from before
+  routing, `runner_id` and `state_dir` in `config.toml`, runners in `bridge_status` and on the fleet page. Guide:
+  [docs/MULTI-MACHINE.md](docs/MULTI-MACHINE.md).
+- Second-machine kit (`kit/second-machine/`): `make-kit.sh` on your first Mac, then double-click Install, Start,
+  Status, Update and Uninstall on the new one. It makes the new Mac's own token and prints only its fingerprint.
+- `mac/restart-runner.py`: switch the runner's checkout to new code and restart it only when the bridge is idle (a
+  one-shot launchd job, optional drain, then checks that every open session survived). Generic: the checkout, config,
+  timezone, branch and launchd label come from your setup.
 
 ### Fixes
 
@@ -36,6 +47,15 @@
 - The `trusted` sample profile also denies edits to the signed-approval nonce store.
 - `duet-policy stage-config` is idempotent: a config that already sets `policy_file` gets no second line (a different
   file name is refused).
+- `duet-policy import` keeps the signed-approval settings: `[default.approval] mode` and `public_keys`, and a
+  workspace's `mode` and `keys` (they were dropped, so a config that trusts a signing key did not round-trip).
+- Restart check: open sessions before and after a restart are both read from the open list. Past its 50-session
+  page, a session missing from either list is logged as unverified instead of LOST; one listed as ended is still LOST.
+- Runner: `git_sha` falls back to a `VERSION` file, so an install unpacked from `git archive` reports its commit.
+- Setup docs: python.org's Python for macOS needs `Install Certificates.command` run once, or the runner fails on
+  start with a `URLError` / SSL certificate error. The kit's Install and Start check for it.
+- `.gitignore`: a `node_modules` symlink to a shared install is ignored too, so each checkout runs wrangler from its
+  own `npm ci`.
 
 ## Changes since forking
 
