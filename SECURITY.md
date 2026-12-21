@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security issues privately, not in public issues. Use the repository host's private vulnerability reporting (for example GitHub's "Report a vulnerability"), or contact the maintainers listed there. Include steps to reproduce and the affected component (Worker, runner, channel).
+Please report security issues privately through GitHub's private vulnerability reporting for this repository: open the **Security** tab and click **Report a vulnerability**. Do not open a public issue, and do not send reports by email. Include steps to reproduce and the affected component (Worker, runner, channel).
 
 ## Supported versions
 

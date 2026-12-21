@@ -4,6 +4,8 @@
 
 ### Changes
 
+- No code of conduct at launch: `CODE_OF_CONDUCT.md` (merged from upstream) is removed.
+- Security reports go through GitHub's private vulnerability reporting for this repository; no email address.
 - The project is renamed duet-claudecode-bridge (README, docs, NOTICE and the npm package names). Runtime
   names stay `duet-bridge` for compatibility with existing installs: the Worker name, token files, logs, the
   `DUET_BRIDGE_*` variables, `duet-code` and the launchd label.
@@ -38,7 +40,7 @@
 ## Changes since forking
 
 Forked from calebgrimes/claude-duet-bridge at upstream commit 77af5af. Upstream is merged in through 78591ad
-(Duet Bridge Lite, release 2.1.0, CI, the code of conduct, token from `DUET_BRIDGE_TOKEN`, the `allow_work_mode` /
+(Duet Bridge Lite, release 2.1.0, CI, token from `DUET_BRIDGE_TOKEN`, the `allow_work_mode` /
 `allow_open_on_mac` switches, stricter session rules, and upstream's message indexes and stored prune time).
 
 Superseded by upstream: the fork's own read-index and prune-timer fixes were never merged here, because upstream's

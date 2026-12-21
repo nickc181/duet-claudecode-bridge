@@ -1,5 +1,7 @@
 # duet-claudecode-bridge
 
+**Caleb Grimes started this project** as [calebgrimes/claude-duet-bridge](https://github.com/calebgrimes/claude-duet-bridge). This fork builds on his work: it fixes bugs and adds features (work-mode rules, parallel sessions, approvals, policy files and more). Like the original, it is MIT licensed.
+
 > **Credits:** forked from [calebgrimes/claude-duet-bridge](https://github.com/calebgrimes/claude-duet-bridge) by Caleb Grimes (MIT). See [CHANGELOG.md](CHANGELOG.md) for the changes since forking.
 
 **A control plane that lets Claude Duet (or any claude.ai chat with the connector) drive Claude Code sessions on your Mac, through a Cloudflare Worker relay.**
