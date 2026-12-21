@@ -2,6 +2,8 @@
 
 Every value below is a placeholder: `<your-subdomain>`, `~/code/my-project`, `com.example.duet-bridge` and so on. Replace them with your own values in your local, gitignored copies (`worker/wrangler.jsonc`, `mac/config.toml`). Never put them in the templates.
 
+Get the code first: `git clone https://github.com/<owner>/duet-claudecode-bridge.git && cd duet-claudecode-bridge`. The commands below run from that folder. The Worker, token files and logs keep the name `duet-bridge` (see the README).
+
 ## What you need
 
 - [Claude Code](https://claude.com/claude-code), installed and signed in (`claude` on your PATH).

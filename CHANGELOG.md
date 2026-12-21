@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changes
+
+- The project is renamed duet-claudecode-bridge (README, docs, NOTICE and the npm package names). Runtime
+  names stay `duet-bridge` for compatibility with existing installs: the Worker name, token files, logs, the
+  `DUET_BRIDGE_*` variables, `duet-code` and the launchd label.
+
 ### Additions
 
 - Policy as code (optional): `mac/policy.toml` holds every rule that decides what a session may do and compiles into

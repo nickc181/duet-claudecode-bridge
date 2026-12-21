@@ -1,14 +1,14 @@
-# Duet Bridge
+# duet-claudecode-bridge
 
 > **Credits:** forked from [calebgrimes/claude-duet-bridge](https://github.com/calebgrimes/claude-duet-bridge) by Caleb Grimes (MIT). See [CHANGELOG.md](CHANGELOG.md) for the changes since forking.
 
 **A control plane that lets Claude Duet (or any claude.ai chat with the connector) drive Claude Code sessions on your Mac, through a Cloudflare Worker relay.**
 
-Duet runs in Anthropic's cloud and cannot reach your computer, and your computer should not open a port to the internet. Duet Bridge is a switchboard in the middle. Both sides call out to it:
+Duet runs in Anthropic's cloud and cannot reach your computer, and your computer should not open a port to the internet. This bridge is a switchboard in the middle. Both sides call out to it:
 
 ```
  Claude Duet / claude.ai ──(custom MCP connector, OAuth)──▶ ┌───────────────────────────┐
-                                                            │  Duet Bridge Worker        │  Cloudflare Workers
+                                                            │  the bridge Worker         │  Cloudflare Workers
  live Claude Code windows ──(WebSocket, channel)──────────▶ │  sessions · messages ·     │  (free plan is enough)
  (duet-code)                                                │  jobs · reports (mailbox)  │
  the Mac runner ──(bearer token, outbound polling)────────▶ │  one SQLite Durable Object │
@@ -16,6 +16,17 @@ Duet runs in Anthropic's cloud and cannot reach your computer, and your computer
 ```
 
 Your Mac only makes outbound calls. Nothing on the internet can call it.
+
+## Get the code
+
+```
+git clone https://github.com/<owner>/duet-claudecode-bridge.git
+cd duet-claudecode-bridge
+```
+
+Then follow [docs/SETUP.md](docs/SETUP.md).
+
+**Runtime names stay `duet-bridge`.** The project is called duet-claudecode-bridge, but the names an install already uses are unchanged for compatibility: the Cloudflare Worker name (`duet-bridge` in `wrangler.example.jsonc`, so the URL stays `https://duet-bridge.<your-subdomain>.workers.dev`), the token and passphrase files (`~/.duet-bridge-token`, `~/.duet-bridge-passphrase`), the runner `mac/duet-bridge.py`, the `DUET_BRIDGE_*` variables, the log names (`~/Library/Logs/duet-bridge*`), the `duet-code` launcher, the launchd label, the connector and sign-in page name (`Duet Bridge`), and Lite's `duet-bridge-lite` names. An existing install keeps working after a pull.
 
 ## What it does
 

@@ -1,4 +1,4 @@
-# Contributing
+# Contributing to duet-claudecode-bridge
 
 Thanks for helping. Keep changes small and focused.
 

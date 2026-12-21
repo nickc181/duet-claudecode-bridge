@@ -1,5 +1,5 @@
 {
-  "name": "duet-bridge",
+  "name": "duet-claudecode-bridge",
   "version": "2.1.0",
   "description": "Cloud mailbox connector between Claude Duet and Claude Code on your Mac",
   "scripts": {

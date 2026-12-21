@@ -1,6 +1,6 @@
 # Duet Bridge Lite
 
-Duet Bridge Lite lets Claude Duet read your Mac through Claude Code, with no one at the desk. It is a small, read-only version of the full [Duet Bridge](../README.md) in this repo.
+Duet Bridge Lite lets Claude Duet read your Mac through Claude Code, with no one at the desk. It is a small, read-only version of the full bridge ([duet-claudecode-bridge](../README.md)) in this repo.
 
 **Lite does one thing.** Duet starts a background Claude Code session on your Mac. The session reads files and uses the read-only tools you allow. It sends its answer back to Duet. It never edits a file, runs a command, or sends a message.
 
