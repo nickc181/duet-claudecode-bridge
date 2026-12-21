@@ -607,7 +607,8 @@ def import_config(cfg: dict, text: str = "") -> str:
 def stage_config(text: str, policy_name: str = "policy.toml") -> str:
     """config.toml text without the POLICY_KEYS (top-level rule arrays and the [work_default],
     [workspace_overrides.*], [workspace_work_overrides.*] tables), with policy_file = <policy_name> added before the
-    first table. Everything else (url, token_file, timeouts, [workspaces], ...) is kept byte for byte."""
+    first table. Everything else (url, token_file, timeouts, [workspaces], ...) is kept byte for byte. Idempotent: a
+    config that already sets policy_file = <policy_name> gets no second line (another name is a PolicyError)."""
     lines = text.splitlines(keepends=True)
     out, i, in_policy_table = [], 0, False
     rule_tables = ("work_default", "workspace_overrides", "workspace_work_overrides")
@@ -640,9 +641,13 @@ def stage_config(text: str, policy_name: str = "policy.toml") -> str:
         out.append(lines[i])
         i += 1
     staged = "".join(out)
-    first = re.search(r"^\[", staged, re.M)
-    line = f'policy_file = "{policy_name}"   # the rules live in {policy_name} (mac/policy.py); remove this line to roll back\n'
-    staged = staged[:first.start()] + line + "\n" + staged[first.start():] if first else staged + line
+    have = tomllib.loads(staged).get("policy_file")
+    if have is None:
+        first = re.search(r"^\[", staged, re.M)
+        line = f'policy_file = "{policy_name}"   # the rules live in {policy_name} (mac/policy.py); remove this line to roll back\n'
+        staged = staged[:first.start()] + line + "\n" + staged[first.start():] if first else staged + line
+    elif have != policy_name:
+        raise PolicyError(f"stage-config: the config already sets policy_file = {have!r}, not {policy_name!r}")
     cfg = tomllib.loads(staged)
     left = [k for k in POLICY_KEYS if k in cfg]
     if left:

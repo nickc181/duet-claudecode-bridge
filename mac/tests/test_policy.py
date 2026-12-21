@@ -283,3 +283,14 @@ denied_tools_drop = ["Bash(sudo *)"]
         for ws in WORKSPACES:
             self.assertEqual(cli.canon(list(cli.surface(staged, ws).values())),
                              cli.canon(list(cli.surface(expected, ws).values())), ws)
+
+    def test_staging_twice_gives_the_same_result(self):
+        for text in (self.TEXT, sample_config_text()):
+            once = policy.stage_config(text)
+            self.assertEqual(policy.stage_config(once), once)
+            self.assertEqual(once.count("policy_file ="), 1)
+
+    def test_staging_a_config_with_another_policy_file_is_refused(self):
+        once = policy.stage_config(self.TEXT, "other.toml")
+        with self.assertRaises(policy.PolicyError):
+            policy.stage_config(once, "policy.toml")

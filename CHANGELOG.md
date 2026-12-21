@@ -26,6 +26,8 @@
 - Runner: the policy overlay runs after the built-in read-mode deny list exists, so a policy without read-mode
   `denied_tools` loads instead of stopping the runner at start.
 - The `trusted` sample profile also denies edits to the signed-approval nonce store.
+- `duet-policy stage-config` is idempotent: a config that already sets `policy_file` gets no second line (a different
+  file name is refused).
 
 ## Changes since forking
 
