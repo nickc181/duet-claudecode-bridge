@@ -1,0 +1,142 @@
+# Expected verdicts for mac/policy.example.toml, checked offline by
+# `mac/tools/duet-policy test policy-fixtures.example.toml --policy policy.example.toml` (and tests/test_policy.py).
+# Write your own next to your policy.toml as policy-fixtures.toml (the tool's default).
+# expect: deny (a deny rule matches), allow (an allow rule matches, no deny), unlisted (no rule: in work mode the
+# auto-mode classifier decides; in read mode dontAsk refuses). mode defaults to work. Written by hand: a fixture
+# states what you decided, so never regenerate it from the policy.
+# Paths use ~/ (the tool expands it to this Mac's home).
+
+case = [
+  # ---- default deny groups, once per workspace ----
+  # library_and_env (trusted drops ~/Library and .env edits/writes)
+  { ws = "example", call = "Edit(/tmp/proj/.env)", expect = "deny" },
+  { ws = "sandboxed", call = "Edit(/tmp/proj/.env)", expect = "deny" },
+  { ws = "trusted", call = "Edit(/tmp/proj/.env)", expect = "unlisted", why = "trusted: .env edits" },
+  { ws = "example", call = "Write(~/Library/LaunchAgents/com.example.plist)", expect = "deny" },
+  { ws = "sandboxed", call = "Write(~/Library/LaunchAgents/com.example.plist)", expect = "deny" },
+  { ws = "trusted", call = "Write(~/Library/LaunchAgents/com.example.plist)", expect = "unlisted", why = "trusted: LaunchAgents plists" },
+  # dotfiles
+  { ws = "example", call = "Edit(~/.zshrc)", expect = "deny" },
+  { ws = "sandboxed", call = "Edit(~/.zshrc)", expect = "deny" },
+  { ws = "trusted", call = "Write(~/.claude/settings.json)", expect = "deny" },
+  # keychains
+  { ws = "example", call = "Read(~/Library/Keychains/login.keychain-db)", expect = "deny" },
+  { ws = "sandboxed", call = "Read(~/Library/Keychains/login.keychain-db)", expect = "deny" },
+  { ws = "trusted", call = "Read(~/Library/Keychains/login.keychain-db)", expect = "deny" },
+  { ws = "example", call = "security find-generic-password -s example", expect = "deny" },
+  { ws = "sandboxed", call = "security find-generic-password -s example", expect = "deny" },
+  { ws = "trusted", call = "security find-generic-password -s my-app", expect = "unlisted", why = "trusted: security CLI" },
+  # history
+  { ws = "example", call = "git reset --hard origin/main", expect = "deny" },
+  { ws = "sandboxed", call = "git reset --hard origin/main", expect = "deny" },
+  { ws = "trusted", call = "git reset --hard origin/main", expect = "unlisted", why = "trusted: worktree recovery" },
+  { ws = "trusted", call = "sudo rm -rf /tmp/x", expect = "deny" },
+  { ws = "example", call = "git clean -fdx", expect = "deny" },
+  # force_push_guards
+  { ws = "example", call = "/usr/bin/git push -f origin feat/x", expect = "deny" },
+  { ws = "sandboxed", call = "/usr/bin/git push -f origin duet/x", expect = "deny" },
+  { ws = "trusted", call = "/usr/bin/git push -f origin feat/x", expect = "deny" },
+  # push_to_main (trusted: standing approval to push to main)
+  { ws = "example", call = "git push origin main", expect = "deny" },
+  { ws = "sandboxed", call = "git push origin main", expect = "deny" },
+  { ws = "trusted", call = "git push origin main", expect = "allow", why = "trusted: push to main" },
+  { ws = "example", call = "git push origin HEAD:main", expect = "deny" },
+  # push_without_branch
+  { ws = "example", call = "git push", expect = "deny" },
+  { ws = "sandboxed", call = "git push", expect = "deny" },
+  { ws = "trusted", call = "git push", expect = "unlisted" },
+  { ws = "trusted", call = "git push --all origin", expect = "deny" },
+  # push_mappings
+  { ws = "example", call = "git config remote.origin.push refs/heads/x:refs/heads/main", expect = "deny" },
+  { ws = "sandboxed", call = "git config push.default current", expect = "deny" },
+  { ws = "trusted", call = "git config remote.origin.push refs/heads/x:refs/heads/main", expect = "deny" },
+  # remote_branch_delete (trusted: branch cleanup)
+  { ws = "example", call = "git push origin --delete feat/x", expect = "deny" },
+  { ws = "sandboxed", call = "git push origin --delete duet/x", expect = "deny" },
+  { ws = "trusted", call = "git push origin --delete auto/x", expect = "allow" },
+  { ws = "trusted", call = "git push --prune origin", expect = "deny" },
+  # merge_guards
+  { ws = "example", call = "gh pr merge 12 --merge --admin", expect = "deny" },
+  { ws = "sandboxed", call = "gh pr merge 12 --merge --delete-branch", expect = "deny" },
+  { ws = "trusted", call = "gh pr merge 12 --merge --admin", expect = "deny" },
+  # gh_api_writes (trusted: branch protection)
+  { ws = "example", call = "gh api -X DELETE repos/o/r/git/refs/heads/x", expect = "deny" },
+  { ws = "sandboxed", call = "gh api -X DELETE repos/o/r/git/refs/heads/x", expect = "deny" },
+  { ws = "trusted", call = "gh api -X PUT repos/example-org/my-site/branches/main/protection", expect = "unlisted" },
+  # hook_skips
+  { ws = "example", call = "git commit --no-verify -m x", expect = "deny" },
+  { ws = "sandboxed", call = "git commit -nm x", expect = "deny" },
+  { ws = "trusted", call = "git commit --no-verify -m x", expect = "deny" },
+  # hooks_path
+  { ws = "example", call = "git -c core.hooksPath=/dev/null commit -m x", expect = "deny" },
+  { ws = "sandboxed", call = "HUSKY=0 git commit -m x", expect = "deny" },
+  { ws = "trusted", call = "git config --unset core.hooksPath", expect = "deny" },
+
+  # ---- the allowlist everywhere ----
+  { ws = "example", call = "git push -u origin feat/x", expect = "allow" },
+  { ws = "sandboxed", call = "git push -u origin duet/x", expect = "allow" },
+  { ws = "trusted", call = "git push -u origin auto/x", expect = "allow" },
+  { ws = "example", call = "gh pr create --fill", expect = "allow" },
+  { ws = "sandboxed", call = "gh pr merge 12 --merge", expect = "allow" },
+  { ws = "example", call = "npm test", expect = "unlisted" },
+
+  # ---- sandboxed: extra refusals ----
+  { ws = "sandboxed", call = "git push --force-with-lease origin duet/x", expect = "deny" },
+  { ws = "example", call = "git push --force-with-lease origin feat/x", expect = "deny", why = "the default force guard" },
+  { ws = "sandboxed", call = "git push --tags origin", expect = "deny" },
+  { ws = "example", call = "git push --tags origin", expect = "unlisted" },
+  { ws = "sandboxed", call = "git push origin refs/tags/v1.2.3", expect = "deny" },
+  { ws = "example", call = "git push origin refs/tags/v1.2.3", expect = "allow" },
+  { ws = "sandboxed", call = "gh pr create -R other/repo --fill", expect = "deny" },
+  { ws = "trusted", call = "gh pr create -R other/repo --fill", expect = "allow" },
+  { ws = "sandboxed", call = "gh pr merge 5 --merge --repo other/repo", expect = "deny" },
+  { ws = "example", call = "gh pr merge 5 --merge --repo other/repo", expect = "allow" },
+  { ws = "sandboxed", call = "aws s3 ls", expect = "deny" },
+  { ws = "example", call = "aws s3 ls", expect = "unlisted" },
+  { ws = "sandboxed", call = "npx wrangler deploy", expect = "deny" },
+  { ws = "trusted", call = "npx wrangler deploy", expect = "unlisted" },
+  { ws = "sandboxed", call = "kubectl apply -f deploy.yaml", expect = "deny" },
+  { ws = "sandboxed", call = "/usr/local/bin/terraform apply -auto-approve", expect = "deny" },
+  { ws = "sandboxed", call = "terraform validate", expect = "unlisted" },
+  { ws = "sandboxed", call = "helm upgrade api ./chart", expect = "deny" },
+  { ws = "sandboxed", call = "helm lint ./chart", expect = "unlisted" },
+  { ws = "sandboxed", call = "gh workflow run deploy.yml", expect = "deny" },
+  { ws = "sandboxed", call = "gh secret set PAYMENT_KEY", expect = "deny" },
+  { ws = "sandboxed", call = "stripe listen", expect = "deny" },
+  { ws = "sandboxed", call = "Edit(~/code/other-project/notes.md)", expect = "deny" },
+  { ws = "example", call = "Edit(~/code/other-project/notes.md)", expect = "unlisted" },
+  { ws = "sandboxed", call = "Read(~/code/private-notes/README.md)", expect = "deny" },
+  { ws = "trusted", call = "Read(~/code/private-notes/README.md)", expect = "unlisted" },
+  { ws = "sandboxed", call = "Write(~/tools/x.txt)", expect = "deny" },
+  { ws = "sandboxed", call = "ls ~/code/other-project", expect = "deny" },
+  { ws = "sandboxed", call = "/home/example/tools/duet-bridge/mac/tools/duet-delete-branch duet/x", expect = "allow" },
+  { ws = "example", call = "/home/example/tools/duet-bridge/mac/tools/duet-delete-branch duet/x", expect = "unlisted" },
+
+  # ---- trusted: loosened flows ----
+  { ws = "trusted", call = "git -C ~/code/my-site push origin main", expect = "unlisted", why = "-C form: no allow rule, the classifier decides" },
+  { ws = "trusted", call = "Edit(~/Library/LaunchAgents/com.example.my-app.plist)", expect = "unlisted" },
+  { ws = "trusted", call = "Edit(~/Library/Keychains/login.keychain-db)", expect = "deny" },
+  { ws = "trusted", call = "Write(~/Library/Keychains/login.keychain-db)", expect = "deny" },
+  { ws = "trusted", call = "Edit(~/code/my-site/.env)", expect = "unlisted" },
+
+  # ---- the signed-approval nonce store (approvals/ only; the fleet meter's meter.db next to it stays writable) ----
+  { ws = "trusted", call = "Write(~/Library/Application Support/duet-bridge/approvals/approval-nonces.jsonl)", expect = "deny" },
+  { ws = "trusted", call = "Edit(~/Library/Application Support/duet-bridge/approvals/approval-nonces.jsonl)", expect = "deny" },
+  { ws = "trusted", call = "rm ~/Library/Application\\ Support/duet-bridge/approvals/approval-nonces.jsonl", expect = "deny" },
+  { ws = "trusted", call = "mv approval-nonces.jsonl /tmp/", expect = "deny" },
+  { ws = "trusted", call = "Write(~/Library/Application Support/duet-bridge/meter.db)", expect = "unlisted", why = "fleet meter" },
+  { ws = "example", call = "Edit(~/Library/Application Support/duet-bridge/approvals/approval-nonces.jsonl)", expect = "deny" },
+  { ws = "sandboxed", call = "Write(~/Library/Application Support/duet-bridge/approvals/approval-nonces.jsonl)", expect = "deny" },
+
+  # ---- read mode ----
+  { ws = "trusted", mode = "read", call = "Read(~/code/my-project/README.md)", expect = "allow" },
+  { ws = "trusted", mode = "read", call = "Edit(~/code/my-project/README.md)", expect = "deny" },
+  { ws = "trusted", mode = "read", call = "ls", expect = "deny", why = "Bash is denied outright" },
+  { ws = "trusted", mode = "read", call = "Read(~/.ssh/id_ed25519)", expect = "deny" },
+  { ws = "trusted", mode = "read", call = "Read(/tmp/proj/.env)", expect = "deny" },
+  { ws = "example", mode = "read", call = "WebFetch", expect = "deny" },
+  { ws = "example", mode = "read", call = "Write(~/code/my-project/x.py)", expect = "deny" },
+  { ws = "example", mode = "read", call = "Grep", expect = "allow" },
+  { ws = "sandboxed", mode = "read", call = "git log --oneline", expect = "deny", why = "read mode has no shell" },
+  { ws = "sandboxed", mode = "read", call = "Read(~/code/sandboxed-app/README.md)", expect = "allow" },
+]

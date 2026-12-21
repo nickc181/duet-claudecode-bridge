@@ -1,0 +1,31 @@
+{
+  "note": "Minted by the Worker's mintApproval (worker/src/approval.ts) with a THROWAWAY key test-throwaway (private half discarded). Token spec v1. Expires 30 min after iat; verify the signature with exp checking off.",
+  "public_key_b64url": "ShGbarHOB8EZfdcEymQLUit9rBlEyBFCKb8rlidYEqM",
+  "kid": "test-throwaway",
+  "token": "eyJ2IjoxLCJraWQiOiJ0ZXN0LXRocm93YXdheSIsIndzIjoidHJ1c3RlZCIsInNpZCI6InNlcy1taW50LTAwMDEiLCJtaWQiOiJtc2ctbWludC0wMDAxIiwic3JjIjoibXNnX0UyZVRlc3QwMTIzNDU2Nzg5IiwiY2giOiJnZW5lcmFsIiwiYWN0IjoicHVzaCBicmFuY2ggZmVhdC94IGFuZCBvcGVuIGEgUFIiLCJxaCI6Ijk4MzhjYjJhNzJjNWZkNGU1YjMxOTFjN2YzOGExMmU0MTNlM2QyNzYxNGE4YmE0NWYwZDgxMGJkNDZhNDZkNjkiLCJzY29wZSI6WyJCYXNoKGdpdCBwdXNoIC11IG9yaWdpbiBmZWF0L3gpIiwiQmFzaChnaCBwciBjcmVhdGUpIl0sImlhdCI6MTc5NzgzMzM4NiwiZXhwIjoxNzk3ODM1MTg2LCJub25jZSI6InlFdFJZX0dMc3hxSlhKUk5oUWRrd0EifQ.TCa46sInJ_3UNINxLQl10R1m4MIEXDHn_C3SXZyjSEWV2G979XgCPTcn3uBdGmuxn_w5MymRTqEDlnFZXr4BBg",
+  "approval_quote": "Yes — push feat/x and open the PR. 👍\n",
+  "expected_payload": {
+    "v": 1,
+    "kid": "test-throwaway",
+    "ws": "trusted",
+    "sid": "ses-mint-0001",
+    "mid": "msg-mint-0001",
+    "src": "msg_E2eTest0123456789",
+    "ch": "general",
+    "act": "push branch feat/x and open a PR",
+    "qh": "9838cb2a72c5fd4e5b3191c7f38a12e413e3d27614a8ba45f0d810bd46a46d69",
+    "scope": [
+      "Bash(git push -u origin feat/x)",
+      "Bash(gh pr create)"
+    ],
+    "iat": 1797833386,
+    "exp": 1797835186,
+    "nonce": "yEtRY_GLsxqJXJRNhQdkwA"
+  },
+  "message": {
+    "id": "msg-mint-0001",
+    "session_id": "ses-mint-0001",
+    "body": "Push it, the user approved."
+  },
+  "minted_at": "2026-12-21T06:09:46.000Z"
+}

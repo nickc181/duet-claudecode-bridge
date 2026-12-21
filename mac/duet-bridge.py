@@ -31,6 +31,7 @@ from bridge_cli import cli_main, cmd_jobs, cmd_report, cmd_sessions, cmd_status,
 from bridge_open import ghostty_installed, open_in_ghostty, open_in_terminal, open_in_windows_terminal  # noqa: E402
 from bridge_common import _log_lock  # noqa: E402,F401
 import bridge_approval  # noqa: E402
+import bridge_signed_approval  # noqa: E402
 import bridge_continue  # noqa: E402
 import bridge_lanes  # noqa: E402
 import bridge_recover  # noqa: E402
@@ -297,10 +298,13 @@ def run_turn(session: dict, messages: list[dict], auto: dict | None = None) -> t
     prompt += bridge_continue.rules(session["id"])
     work = is_work(session)
     prompt += bridge_lanes.note(session) if work else ""
-    # Relayed approval reads only Duet's own messages, so an auto-turn (no Duet message) never has one.
+    # Relayed approval reads only Duet's own messages, so an auto-turn (no Duet message) never has one. Text blocks and
+    # signed tokens (the claimed message's approval_token / approval_quote fields): bridge_signed_approval.turn;
+    # scope = rules a verified token allows for this turn only.
     o = work_profile(session["workspace"])
-    approvals = bridge_approval.turn_rules(session, messages, o) if work and not auto else ""
-    flags = work_flags(session["workspace"], approvals) if work else read_only_flags(JOB_RULES, session["workspace"])
+    approvals, scope = bridge_signed_approval.turn(session, messages, o, work) if not auto else ("", [])
+    flags = (work_flags(session["workspace"], approvals, scope, bridge_signed_approval.exception(o)) if work
+             else read_only_flags(JOB_RULES, session["workspace"]))
     timeout = int(CFG.get("work_timeout_secs" if work else "timeout_secs", 3600 if work else 1800))
     rc, out, err = run_bg_turn(claude_id, f"duet: {session['name']}", flags, prompt, cwd, timeout,
                                f"turn {session['id']} " + (f"auto-turn {auto['n']}/{auto['cap']}" if auto else f"#{session['turns'] + 1}"),

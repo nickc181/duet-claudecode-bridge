@@ -23,6 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+import policy
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 IS_WINDOWS = sys.platform == "win32"
@@ -54,6 +56,14 @@ DEFAULT_DENIED = [
     "SendMessage", "CronCreate", "CronDelete", "RemoteTrigger", "ScheduleWakeup", "Workflow",
     "PushNotification", "SendUserFile", "Skill", "EnterWorktree", "Monitor",
 ]
+# policy_file = "policy.toml" in config.toml: the rule keys come from the policy file instead (policy.py). Unset: as
+# before. Set but broken (parse error, unknown key, unknown drop, a rule key also in config.toml): stop here, fail closed.
+# After DEFAULT_DENIED: the overlay lints the policy, and a policy without read-mode denied_tools reads it from here.
+# Nothing above reads a rule key (policy.POLICY_KEYS).
+try:
+    policy.overlay(CFG, CONFIG_FILE.parent)
+except policy.PolicyError as _e:
+    sys.exit(f"duet-bridge: {_e}")
 # Session turns run as background sessions (claude --bg), so they show in your agent view (`claude agents`).
 # --bg picks its own conversation id, so this file maps the bridge's claude_id to it.
 BG_MAP = CONFIG_FILE.parent / "duet-bg-sessions.json"
@@ -214,7 +224,7 @@ def work_workspaces() -> list[str]:
 
 
 PROFILE_KEYS = ("allowed_tools", "denied_tools", "rules", "env", "work_rules", "relayed_approval",
-                "relayed_approval_channels")
+                "relayed_approval_channels", "approval_mode", "approval_public_keys", "approval_keys")
 
 
 def work_profile(workspace: str | None = None) -> dict:
@@ -245,18 +255,20 @@ def unknown_drops(workspace: str) -> list[str]:
     return [r for r in o.get("denied_tools_drop", []) if r not in base]
 
 
-def work_flags(workspace: str | None = None, approval_rules: str = "") -> list[str]:
+def work_flags(workspace: str | None = None, approval_rules: str = "", scope: list[str] = (),
+               exception: str = "an OWNER-APPROVAL block the bridge has logged") -> list[str]:
     # Work mode uses your normal Claude Code setup: your own MCP servers, settings and hooks load as usual.
     # The claude.ai connectors (Gmail and the rest) stay off.
     # The workspace's profile (work_profile: [work_default] plus its [workspace_work_overrides.<name>]) gives:
     # denied_tools (after work_denied_tools) as --disallowedTools, allowed_tools as --allowedTools (deny rules still
     # win), env added to the run's env, work_rules replacing the default work paragraph (WORK_TAIL), rules appended.
     # approval_rules: this turn's relayed-approval text (bridge_approval.py); it also qualifies NOT_AUTHORITY.
+    # scope: rules a verified signed approval allows for THIS turn only (bridge_signed_approval.py), after the profile's.
     o = work_profile(workspace)
     rules = SHARED_RULES + ("\n" + o["work_rules"] if "work_rules" in o else WORK_TAIL)
     if approval_rules:
-        rules = rules.replace(NOT_AUTHORITY, NOT_AUTHORITY[:-1] + " (one exception: an OWNER-APPROVAL block the bridge"
-                              " has logged, see below; it never covers what follows). Always")
+        rules = rules.replace(NOT_AUTHORITY, NOT_AUTHORITY[:-1] + f" (one exception: {exception}, see below;"
+                              " it never covers what follows). Always")
     rules += ("\n" + o["rules"]) if "rules" in o else ""
     rules += ("\n" + approval_rules) if approval_rules else ""
     return [
@@ -265,7 +277,7 @@ def work_flags(workspace: str | None = None, approval_rules: str = "") -> list[s
         # Nobody is at the desk to approve, so a step that would wait is refused and the turn goes on.
         # Only on this command line, so your own windows (and open_on_mac takeovers) still ask you.
         "--settings", json.dumps({"permissions": {"denyInsteadOfPrompting": True}, "env": {**RUN_ENV, **o.get("env", {})}}),
-        *(["--allowedTools", *o["allowed_tools"]] if o.get("allowed_tools") else []),
+        *(["--allowedTools", *o.get("allowed_tools", []), *scope] if o.get("allowed_tools") or scope else []),
         "--disallowedTools", *CFG.get("work_denied_tools", []), *o.get("denied_tools", []),
         "--append-system-prompt", rules,
     ]

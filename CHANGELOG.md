@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Additions
+
+- Policy as code (optional): `mac/policy.toml` holds every rule that decides what a session may do and compiles into
+  the same flags as the `config.toml` blocks. `policy_file = "policy.toml"` in `config.toml` switches it on; any error
+  stops the runner at start. `mac/tools/duet-policy` imports, lints, diffs, explains and tests a policy, and writes the
+  staged config. Example: `mac/policy.example.toml`. Guide: [docs/POLICY.md](docs/POLICY.md).
+- Signed approvals (off by default): the Worker can sign a structured approval with Ed25519 and pass it to the Mac as
+  message fields; the runner verifies it (stdlib Ed25519, single use, bound to the session, message, workspace and
+  quote) and allows its scope rules for that turn only. `approval_mode` stays `text` unless you change it. Guide:
+  [docs/SIGNED-APPROVALS.md](docs/SIGNED-APPROVALS.md).
+
+### Fixes
+
+- Runner: the policy overlay runs after the built-in read-mode deny list exists, so a policy without read-mode
+  `denied_tools` loads instead of stopping the runner at start.
+- The `trusted` sample profile also denies edits to the signed-approval nonce store.
+
 ## Changes since forking
 
 Forked from calebgrimes/claude-duet-bridge at upstream commit 77af5af. Upstream is merged in through 78591ad

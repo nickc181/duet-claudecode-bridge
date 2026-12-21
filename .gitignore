@@ -4,6 +4,9 @@ node_modules/
 .wrangler/
 .dev.vars
 mac/config.toml
+mac/policy.toml
+mac/policy-fixtures.toml
+windows/policy.toml
 mac/duet-bridge.OFF
 mac/duet-bg-sessions.json
 mac/duet-mcp-readonly.json

@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""duet-policy: check and explain the bridge's policy file (mac/policy.toml). Offline; never calls the Worker, never
+writes a live file (import prints to stdout unless --out names a file).
+
+  duet-policy import  [--config FILE] [--out FILE]      config.toml rule blocks -> policy.toml text
+  duet-policy explain WS 'COMMAND or Tool(arg)' [--mode work|read] [--policy FILE]
+  duet-policy explain WS --approval TOKEN_FILE [--key KID=B64URL]  what a signed approval would unlock (offline:
+                      signature, workspace, channel, quote if the file has it, scope; not session, message, clock, nonce)
+  duet-policy test    [FIXTURES] [--policy FILE]         expected allow/deny/unlisted per workspace (policy-fixtures.toml)
+  duet-policy diff    [--config FILE] [--policy FILE]    flags from the config blocks vs from the policy, per workspace
+  duet-policy lint    [--policy FILE] [--config FILE]    unknown drops (error), duplicates, allows a deny always beats
+  duet-policy stage-config --config LIVE --out STAGED [--policy FILE]   LIVE without its rule blocks + policy_file;
+                      checks that STAGED + the policy gives the same flags as `diff` reports (never writes LIVE)
+
+--config defaults to mac/config.toml next to this tool's folder; --policy to mac/policy.toml.
+explain/test model Claude Code's rule matching (mac/policy_match.py); they are advisory, and do not model the
+auto-mode classifier, which decides anything no rule names in work mode."""
+import argparse
+import hashlib
+import json
+import os
+import sys
+import tomllib
+from contextlib import contextmanager
+from pathlib import Path
+
+MAC = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(MAC))
+os.environ["DUET_BRIDGE_CONFIG"] = os.devnull  # the flag builders, without reading (or overlaying) any config
+import bridge_common as bc  # noqa: E402
+import policy  # noqa: E402
+import policy_match  # noqa: E402
+import bridge_signed_approval as sa  # noqa: E402
+
+APPROVAL_SAMPLE = "Relayed approval sample (duet-policy diff)."
+
+
+@contextmanager
+def using(cfg: dict):
+    saved = dict(bc.CFG)
+    bc.CFG.clear()
+    bc.CFG.update(cfg)
+    try:
+        yield
+    finally:
+        bc.CFG.clear()
+        bc.CFG.update(saved)
+
+
+def flags(cfg: dict, ws: str, mode: str, approval: str = "") -> list[str]:
+    with using(cfg):
+        return bc.work_flags(ws, approval) if mode == "work" else bc.read_only_flags(bc.JOB_RULES, ws)
+
+
+def canon(x) -> str:
+    """Flags are lists: compared exactly. The profile is a dict whose key order never reaches a session (the runner
+    reads it by key), so it is compared with sorted keys."""
+    return json.dumps(x, sort_keys=isinstance(x, dict))
+
+
+def digest(x) -> str:
+    return hashlib.sha256(canon(x).encode()).hexdigest()[:12]
+
+
+def surface(cfg: dict, ws: str) -> dict:
+    """Everything the runner derives from the rule keys for one workspace (diff and stage-config compare these)."""
+    with using(cfg):
+        return {"work": bc.work_flags(ws, ""), "work+approval": bc.work_flags(ws, APPROVAL_SAMPLE),
+                "read": bc.read_only_flags(bc.JOB_RULES, ws), "profile": bc.work_profile(ws),
+                "work_workspaces": bc.work_workspaces(), "repo_work_max": bc.repo_work_max(ws)}
+
+
+def load_config(path: str) -> dict:
+    return tomllib.loads(Path(path).read_text())
+
+
+def policy_cfg(cfg: dict, pol_path: str) -> dict:
+    base, _ = policy.split_config(cfg)
+    base.pop("policy_file", None)
+    return {**base, **policy.compile_policy(policy.load(Path(pol_path)))}
+
+
+def old_cfg(cfg: dict) -> dict:
+    if cfg.get("policy_file"):
+        sys.exit("this config already uses policy_file: there are no old blocks to compare")
+    return cfg
+
+
+def flag_values(f: list[str], name: str) -> list[str]:
+    if name not in f:
+        return []
+    i, out = f.index(name) + 1, []
+    while i < len(f) and not f[i].startswith("--"):
+        out.append(f[i])
+        i += 1
+    return out
+
+
+def verdict(f: list[str], call: str) -> tuple[str, list[str], list[str]]:
+    tool, arg = policy_match.parse_call(call)
+    deny = [r for r in flag_values(f, "--disallowedTools") if policy_match.matches(r, tool, arg)]
+    allow = [r for r in flag_values(f, "--allowedTools") if policy_match.matches(r, tool, arg)]
+    return ("deny" if deny else "allow" if allow else "unlisted"), deny, allow
+
+
+def cmd_import(a) -> int:
+    text = Path(a.config).read_text()
+    out = policy.import_config(tomllib.loads(text), text)
+    if a.out:
+        Path(a.out).write_text(out)
+        print(f"wrote {a.out}")
+    else:
+        sys.stdout.write(out)
+    return 0
+
+
+def explain_approval(a, cfg: dict) -> int:
+    raw = Path(a.approval).read_text().strip()
+    token, quote = raw, None
+    if raw.startswith("{"):
+        j = json.loads(raw)
+        token, quote = j.get("approval_token", ""), j.get("approval_quote")
+    with using(cfg):
+        o = bc.work_profile(a.workspace)
+    if a.key:
+        kid, _, key = a.key.partition("=")
+        o = {**o, "approval_public_keys": {**o.get("approval_public_keys", {}), kid: key}}
+        o.pop("approval_keys", None)
+    try:
+        p = sa.parse(token)[0]
+    except sa.Reject as r:
+        print(f"token: unreadable ({r.reason}: {r.detail})")
+        return 1
+    print(f"token for {p['ws']} session {p['sid']} message {p['mid']}, kid {p['kid']}, source {p['src']}, "
+          f"channel {p['ch']}, valid {p['exp'] - p['iat']} s from iat {p['iat']}")
+    print(f"  action: {p['act']}")
+    print(f"  quote: {quote!r}" if quote is not None else "  quote: not in the file, so its hash is not checked")
+    try:
+        with using(cfg):
+            sa.check(token, quote=quote, session_id=p["sid"], workspace=a.workspace, message_id=p["mid"], profile=o,
+                     work=a.mode == "work", now=p["iat"], consume=False, check_quote=quote is not None)
+    except sa.Reject as r:
+        print(f"verdict: REJECTED: {r.reason}{': ' + r.detail if r.detail else ''}")
+        return 1
+    print(f"mode here: {o.get('approval_mode', 'text')}" + ("  (text mode: the runner would ignore this token)"
+                                                          if o.get("approval_mode", "text") == "text" else ""))
+    if p["scope"]:
+        print("verdict: would count; for that one turn it adds to --allowedTools:")
+        for r in p["scope"]:
+            print(f"  + {r}")
+    else:
+        print("verdict: would count as an approval in the prompt; it adds no allow rule")
+    print("(offline: session, message, clock and single use are checked only by the runner)")
+    return 0
+
+
+def cmd_explain(a) -> int:
+    pol = policy.load(Path(a.policy))
+    cfg = {"workspaces": {a.workspace: "."}, **policy.compile_policy(pol)}
+    if a.approval:
+        return explain_approval(a, cfg)
+    if not a.call:
+        sys.exit("explain needs a command or Tool(arg), or --approval TOKEN_FILE")
+    f = flags(cfg, a.workspace, a.mode)
+    tool, arg = policy_match.parse_call(a.call)
+    v, _, _ = verdict(f, a.call)
+    e = policy.effective(pol, a.workspace, a.mode)
+    shown = f"{tool}({arg})" if arg is not None else tool
+    print(f"{a.workspace} ({a.mode} mode): {shown}")
+    for r, lab in e["deny"]:
+        if policy_match.matches(r, tool, arg):
+            print(f"  DENY   {r}   <- {lab}")
+    for r, lab in e["allow"]:
+        if policy_match.matches(r, tool, arg):
+            print(f"  allow  {r}   <- {lab}")
+    for r, lab, dlab in e["dropped"]:
+        if policy_match.matches(r, tool, arg):
+            print(f"  (dropped here) {r}   <- {lab}, removed by {dlab}")
+    if v == "deny":
+        print("verdict: DENIED (a deny rule wins over any allow)")
+    elif v == "allow":
+        print("verdict: allowed by rule (no deny matches)")
+    elif a.mode == "read":
+        print("verdict: refused (read mode is dontAsk: no allow rule names it)")
+    else:
+        print("verdict: no rule names it: the auto-mode classifier decides")
+    print("(a model of Claude Code's matching, mac/policy_match.py; Claude Code itself is what enforces)")
+    return 0
+
+
+def cmd_test(a) -> int:
+    fx = tomllib.loads(Path(a.fixtures).read_text())
+    pol = policy.compile_policy(policy.load(Path(a.policy)))
+    bad = 0
+    for i, c in enumerate(fx.get("case", []), 1):
+        cfg = {"workspaces": {c["ws"]: "."}, **pol}
+        v, deny, allow = verdict(flags(cfg, c["ws"], c.get("mode", "work")), c["call"])
+        if v != c["expect"]:
+            bad += 1
+            print(f"FAIL {i}: {c['ws']} {c.get('mode', 'work')} {c['call']!r}: expected {c['expect']}, got {v}"
+                  f" (deny {deny}, allow {allow}){' - ' + c['why'] if c.get('why') else ''}")
+    n = len(fx.get("case", []))
+    print(f"{n - bad}/{n} cases as expected")
+    return 1 if bad else 0
+
+
+def cmd_diff(a) -> int:
+    cfg = load_config(a.config)
+    old, new = old_cfg(cfg), policy_cfg(cfg, a.policy)
+    same = True
+    for ws in cfg.get("workspaces", {}):
+        o, n = surface(old, ws), surface(new, ws)
+        for k in o:
+            tag = "IDENTICAL" if canon(o[k]) == canon(n[k]) else "DIFFERENT"
+            same &= tag == "IDENTICAL"
+            print(f"{ws:12} {k:15} old {digest(o[k])}  policy {digest(n[k])}  {tag}")
+            if tag == "DIFFERENT" and isinstance(o[k], list):
+                for name in ("--allowedTools", "--disallowedTools"):
+                    ov, nv = flag_values(o[k], name), flag_values(n[k], name)
+                    for r in ov:
+                        if r not in nv:
+                            print(f"    - {name} {r}")
+                    for r in nv:
+                        if r not in ov:
+                            print(f"    + {name} {r}")
+                    if ov != nv and sorted(ov) == sorted(nv):
+                        print(f"    {name}: same rules, different order")
+                for name in ("--settings", "--append-system-prompt", "--permission-mode", "--model"):
+                    if flag_values(o[k], name) != flag_values(n[k], name):
+                        print(f"    {name} differs")
+    print("IDENTICAL" if same else "DIFFERENT")
+    return 0 if same else 1
+
+
+def cmd_lint(a) -> int:
+    pol = policy.load(Path(a.policy))
+    ws = list(load_config(a.config).get("workspaces", {})) if Path(a.config).exists() else None
+    errors, warnings = policy.lint(pol, ws)
+    for e in errors:
+        print(f"ERROR   {e}")
+    for w in warnings:
+        print(f"warning {w}")
+    print(f"{len(errors)} error(s), {len(warnings)} warning(s)")
+    return 1 if errors else 0
+
+
+def cmd_stage(a) -> int:
+    text = Path(a.config).read_text()
+    staged = policy.stage_config(text, Path(a.policy).name)
+    if Path(a.out).resolve() == Path(a.config).resolve():
+        sys.exit("stage-config never writes over the config it reads")
+    live = tomllib.loads(text)
+    via_policy = cli_cfg_from_staged(staged, a.policy)
+    expected = policy_cfg(live, a.policy)
+    for ws in live.get("workspaces", {}):
+        if any(canon(x) != canon(y) for x, y in zip(surface(via_policy, ws).values(), surface(expected, ws).values())):
+            sys.exit(f"stage-config: {ws} compiles differently from `diff`'s policy side: not written")
+    Path(a.out).write_text(staged)
+    print(f"wrote {a.out}: {len(text.splitlines())} -> {len(staged.splitlines())} lines; same flags as `diff`'s policy side")
+    return 0
+
+
+def cli_cfg_from_staged(staged: str, pol_path: str) -> dict:
+    cfg = tomllib.loads(staged)
+    cfg.pop("policy_file")
+    return {**cfg, **policy.compile_policy(policy.load(Path(pol_path)))}
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    cfg_default = str(MAC / "config.toml")
+    pol_default = str(MAC / "policy.toml")
+    s = sub.add_parser("import")
+    s.add_argument("--config", default=cfg_default)
+    s.add_argument("--out", default="")
+    s = sub.add_parser("explain")
+    s.add_argument("workspace")
+    s.add_argument("call", nargs="?", default="")
+    s.add_argument("--approval", default="", metavar="TOKEN_FILE")
+    s.add_argument("--key", default="", metavar="KID=B64URL", help="trust one more public key for this explain only")
+    s.add_argument("--mode", choices=("work", "read"), default="work")
+    s.add_argument("--policy", default=pol_default)
+    s = sub.add_parser("test")
+    s.add_argument("fixtures", nargs="?", default=str(MAC / "policy-fixtures.toml"))
+    s.add_argument("--policy", default=pol_default)
+    s = sub.add_parser("diff")
+    s.add_argument("--config", default=cfg_default)
+    s.add_argument("--policy", default=pol_default)
+    s = sub.add_parser("lint")
+    s.add_argument("--policy", default=pol_default)
+    s.add_argument("--config", default=cfg_default)
+    s = sub.add_parser("stage-config")
+    s.add_argument("--config", default=cfg_default)
+    s.add_argument("--out", required=True)
+    s.add_argument("--policy", default=pol_default)
+    a = p.parse_args()
+    try:
+        return {"import": cmd_import, "explain": cmd_explain, "test": cmd_test, "diff": cmd_diff, "lint": cmd_lint,
+                "stage-config": cmd_stage}[a.cmd](a)
+    except policy.PolicyError as e:
+        print(f"ERROR   {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

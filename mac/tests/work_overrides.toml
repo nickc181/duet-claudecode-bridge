@@ -113,7 +113,11 @@ denied_tools_drop = [
   "Edit(~/Library/**)", "Write(~/Library/**)",
   "Edit(**/.env)", "Edit(**/.env.*)", "Write(**/.env)", "Write(**/.env.*)"]
 # keychain files stay untouchable even with ~/Library open (Read(~/Library/Keychains/**) is kept from the default)
-denied_tools_add = ["Edit(~/Library/Keychains/**)", "Write(~/Library/Keychains/**)"]
+denied_tools_add = ["Edit(~/Library/Keychains/**)", "Write(~/Library/Keychains/**)",
+  # the signed-approval nonce store (mac/bridge_signed_approval.py) likewise: only its approvals/ subfolder, so the fleet
+  # meter's meter.db next to it stays writable. The Bash forms catch commands that name the folder or the store file.
+  "Edit(~/Library/Application*Support/duet-bridge/approvals/**)", "Write(~/Library/Application*Support/duet-bridge/approvals/**)",
+  "Bash(*duet-bridge/approvals*)", "Bash(*approval-nonces*)"]
 # Homebrew last, so the system's tools win over Homebrew's.
 env = { PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin", GH_PROMPT_DISABLED = "1", GIT_TERMINAL_PROMPT = "0" }
 work_rules = """You may edit files and run commands to do the work. Before you change code in a git repository, start a new git worktree
