@@ -1,0 +1,11 @@
+# RFC 8032 section 7.1 Ed25519 test vectors: the "secret" values are the RFC's published test keys, not secrets.
+c18ec9f1596aab90b4297aab486aeed8ca46c196:mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:6
+c18ec9f1596aab90b4297aab486aeed8ca46c196:mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:13
+c18ec9f1596aab90b4297aab486aeed8ca46c196:mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:20
+c18ec9f1596aab90b4297aab486aeed8ca46c196:mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:27
+c18ec9f1596aab90b4297aab486aeed8ca46c196:mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:34
+mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:6
+mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:13
+mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:20
+mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:27
+mac/tests/fixtures/rfc8032_ed25519.json:generic-api-key:34
