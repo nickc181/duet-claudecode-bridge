@@ -54,15 +54,15 @@ To turn it on:
 3. Build the shortcut: `python3 lite/worker/phone/build-shortcut.py --url https://duet-bridge-lite.<your-subdomain>.workers.dev/phone/text`. The file holds your key. Do not commit it or share it.
 4. Import the shortcut on the phone. Add a Messages automation that runs it for each incoming text.
 
-If you want the phone to post to your own domain instead of `workers.dev`, add the optional route that is commented in `lite/worker/wrangler.jsonc`.
+If you want the phone to post to your own domain instead of `workers.dev`, add the optional route that is commented in `lite/worker/wrangler.jsonc` (your copy of `wrangler.example.jsonc`).
 
 ## Set it up (one time)
 
 You need a Cloudflare account (the free plan is enough), Node 22 or newer, Python 3.11 or newer, and Claude Code signed in on the Mac.
 
 1. Sign in to Cloudflare: `npx wrangler login`.
-2. Run `lite/worker/setup.sh`. It makes a token and a passphrase in your home folder, deploys the Worker, stores the secrets, and writes the Worker URL into `lite/mac/config.toml`.
-3. Open `lite/mac/config.toml`. Set `[workspaces]` to the folders Duet may use. The names must match `WORKSPACES` in `lite/worker/wrangler.jsonc`. Add read-only MCP servers if you want them.
+2. Run `lite/worker/setup.sh`. It copies `wrangler.example.jsonc` to `wrangler.jsonc` (gitignored) if needed, makes a token and a passphrase in your home folder, deploys the Worker, stores the secrets, and writes the Worker URL into `lite/mac/config.toml`.
+3. Open `lite/mac/config.toml`. Set `[workspaces]` to the folders Duet may use. The names must match `WORKSPACES` in `lite/worker/wrangler.jsonc` (gitignored; redeploy after changing it). Add read-only MCP servers if you want them.
 4. In claude.ai, open Settings, then Connectors, then Add custom connector. Name it `Duet Bridge Lite`. Paste the Worker URL with `/mcp` at the end.
 5. Click Connect. On the sign-in page, paste the passphrase (`pbcopy < ~/.duet-bridge-lite-passphrase`).
 6. Start the Mac runner: `lite/mac/install.sh`. It writes a launchd job (`com.duet-bridge-lite.serve`) that starts at login and restarts if it stops.

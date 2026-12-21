@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 MAC_DIR="$(cd ../mac && pwd)"
 CONFIG="$MAC_DIR/config.toml"
+[ -f wrangler.jsonc ] || cp wrangler.example.jsonc wrangler.jsonc   # your copy, gitignored
 TOKEN_FILE="$HOME/.duet-bridge-lite-token"
 PASS_FILE="$HOME/.duet-bridge-lite-passphrase"
 

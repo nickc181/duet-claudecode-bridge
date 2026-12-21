@@ -55,6 +55,13 @@ class LiteRunnerTests(RunnerTestCase):
             self.assertIn(tool, self.tool_values(flags, "--disallowedTools"))
         self.assertEqual(flags[flags.index("--append-system-prompt") + 1], runner.READ_RULES)
 
+    def test_env_files_are_denied_by_default(self):
+        runner = self.load_runner()
+        denied = self.tool_values(runner.read_only_flags(), "--disallowedTools")
+        for rule in ("Read(**/.env)", "Read(**/.env.*)"):
+            self.assertIn(rule, denied)
+            self.assertIn(rule, runner.DEFAULT_DENIED)
+
     def test_config_sets_tool_lists(self):
         runner = self.load_runner('allowed_tools = ["Read", "mcp__notes"]\ndenied_tools = ["Bash"]\n')
         flags = runner.read_only_flags()

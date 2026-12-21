@@ -47,6 +47,8 @@ DEFAULT_ALLOWED = ["Read", "Glob", "Grep"]
 DEFAULT_DENIED = [
     "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task",
     "Read(~/.*)", "Read(~/.*/**)", "Read(~/Library/**)",
+    # .env files inside project folders (the ~/.* rules only cover dotfiles directly under home)
+    "Read(**/.env)", "Read(**/.env.*)",
     "SendMessage", "CronCreate", "CronDelete", "RemoteTrigger", "ScheduleWakeup", "Workflow",
     "PushNotification", "SendUserFile", "Skill", "EnterWorktree", "Monitor",
 ]

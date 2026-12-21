@@ -1,4 +1,5 @@
 // Duet Bridge Lite: a read-only cloud mailbox between Claude Duet and Claude Code on your Mac.
+// Template: copy to wrangler.jsonc (gitignored; setup.sh does it) and edit the copy.
 // Secrets (set with `wrangler secret put`, never in this file):
 //   OWNER_PASSPHRASE  the passphrase on the sign-in page
 //   BRIDGE_TOKEN      the bearer token the Mac runner sends to /bridge/*

@@ -18,6 +18,8 @@ versions (`messages_to_code` / `messages_to_duet` indexes, prune time kept in `m
 - Runner: a grace period for background sessions listed as working before they have a process id, and a watchdog for a stalled serve loop.
 - Runner: deny rules also catch refspec force pushes (`+ref`) and branch deletes (`--delete`, `-d`, `:ref`), while `HEAD:branch` pushes still work.
 - Runner: a session's repo key is normalized (symlinks, case, `~`), so two spellings of one folder share a key.
+- Lite: `.env` files inside project folders are denied to read sessions by default (`Read(**/.env)`, `Read(**/.env.*)`).
+- Lite: `lite/worker/wrangler.jsonc` is now a gitignored copy of `wrangler.example.jsonc`, so `setup.sh` no longer writes your Worker URL into a tracked file.
 
 ### Additions
 
