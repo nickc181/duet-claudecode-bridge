@@ -329,13 +329,15 @@ def do_turn(turn: dict) -> None:
 
 
 def finish_turn(bridge_id: str, ok: bool, reply: str, started: bool, name: str = "",
-                session: dict | None = None, auto: dict | None = None) -> None:
+                session: dict | None = None, auto: dict | None = None, turn_id: str = "") -> None:
     """Send the answer back. With session, continue mode then decides on a next turn (bridge_continue.after_turn)."""
     if auto:
         bridge_continue.finish(RT, bridge_id, ok, reply, name, auto)
     else:
         queue_state_report(bridge_id, ok, reply, name)
-        call("POST", f"turns/{bridge_id}/finish", {"ok": ok, "reply": reply, "started": started})
+        # turn_id (a routed Worker's claim id, multi-machine routing) makes the answer land on its own turn.
+        tid = turn_id or (session or {}).get("turn_id") or ""
+        call("POST", f"turns/{bridge_id}/finish", {"ok": ok, "reply": reply, "started": started, **({"turn_id": tid} if tid else {})})
         # Only after the Worker has the answer: if the POST fails, a restart finds the entry and finishes the turn.
         ledger_drop(bridge_id)
         log(f"turn {bridge_id} {'done' if ok else 'failed'}")
@@ -461,6 +463,11 @@ def take_turn(pool: ThreadPoolExecutor, running: dict, turn: dict) -> None:
     """Start a claimed turn, or park it, never fail it: a work turn whose checkout has one running or waiting (unless it
     can have a worktree of its own) or whose repo is at its cap; any turn whose session is running an auto-turn."""
     s = turn["session"]
+    if turn.get("turn_id"):  # kept with the session (ledger, parked queue), so the finish names its own turn
+        s["turn_id"] = turn["turn_id"]
+    if ROUTED[0] and s["turns"] == 0 and workspace_dir(s["workspace"]) is None \
+            and release(turn, f"no folder for workspace {s['workspace']} here"):
+        return
     kind = "work" if is_work(s) else "read"
     same = s["id"] in {bid for _, bid in running.values()}
     why = "its session runs an auto-turn" if same else ""
@@ -477,6 +484,8 @@ def take_turn(pool: ThreadPoolExecutor, running: dict, turn: dict) -> None:
         cap = repo_work_max(s["workspace"])
         if not why and list(REPO_OF.values()).count(s["repo"]) >= cap:
             why = f"repo {s['repo']} already has {cap} work turns (repo_work_max)"
+    if why and ROUTED[0] and s["turns"] == 0 and not turn.get("auto") and release(turn, why):
+        return
     if why:
         turn["kind"] = kind
         PARKED.append(turn)
@@ -485,6 +494,24 @@ def take_turn(pool: ThreadPoolExecutor, running: dict, turn: dict) -> None:
         log(f"turn {s['id']} queued: {why}")
         return
     start(pool, running, turn, kind)
+
+
+# Multi-machine routing (docs/MULTI-MACHINE.md): True once the Worker answers a poll with routed: true.
+ROUTED = [False]
+
+
+def release(turn: dict, why: str) -> bool:
+    """Give a claimed turn of a session with no history back to the Worker, for another runner. False if that failed
+    (the caller then parks it, as without routing)."""
+    s = turn["session"]
+    try:
+        call("POST", f"turns/{s['id']}/release", {"messages": [m["id"] for m in turn["messages"]],
+                                                  **({"turn_id": turn["turn_id"]} if turn.get("turn_id") else {})})
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        log(f"turn {s['id']}: could not release it ({e}); keeping it")
+        return False
+    log(f"turn {s['id']} released for another runner: {why}")
+    return True
 
 
 def settle_ended(running: dict) -> None:
@@ -496,7 +523,7 @@ def settle_ended(running: dict) -> None:
         PARKED.remove(turn)
         s = turn["session"]
         log(f"turn {s['id']} dropped from the queue: session ended")
-        finish_turn(s["id"], False, ENDED_REPLY, conversation_exists(s["claude_id"]), s["name"])
+        finish_turn(s["id"], False, ENDED_REPLY, conversation_exists(s["claude_id"]), s["name"], turn_id=s.get("turn_id", ""))
     for _, bid in running.values():
         if bid in ended and bid not in CANCELLED:
             CANCELLED.add(bid)
@@ -548,7 +575,14 @@ def work_body(running: dict, width: int, wmax: int, hold: bool = False) -> dict:
     free = busy < width
     return {"turns": free, "jobs": free, "work_turns": free and w < wmax and not hold and len(PARKED) < width,
             "slots": {"busy": busy, "max": width, "work_busy": w, "work_max": wmax,
-                      "sessions": [bid for _, bid in running.values()]}}
+                      "sessions": [bid for _, bid in running.values()]},
+            "runner": runner_info(bridge_lanes.free_pct())}
+
+
+def off_body(running: dict, width: int, wmax: int, hold: bool = False) -> dict:
+    """The check-in under the kill switch: alive, slots as they are, but able to take nothing, so a routed Worker
+    neither declares this runner down nor waits for it to claim."""
+    return {**work_body(running, width, wmax, hold), "turns": False, "jobs": False, "work_turns": False}
 
 
 _last_tick = [time.time()]
@@ -575,6 +609,10 @@ def cmd_serve(_args) -> int:
         log("serve: url is empty in config.toml; idling")
         while True:
             time.sleep(300)
+    if not hold_runner_lock():
+        log(f"serve: another runner with id '{RUNNER_ID}' is already running on this machine; not starting. Give each "
+            "runner its own runner_id and state_dir in its config.toml.")
+        return 4
     width = int(CFG.get("max_parallel", 3))
     wmax = min(int(CFG.get("max_work_parallel", 2)), width)
     pause = float(CFG.get("poll_secs", 30))
@@ -611,6 +649,11 @@ def cmd_serve(_args) -> int:
             next_events = time.time() + bridge_events.interval()
             bridge_events.tick_async()
         if OFF_FILE.exists():
+            # Still check in (registry only), so a routed Worker does not declare this runner down and fail its turns.
+            try:
+                call("POST", "checkin", off_body(running, width, wmax, hold))
+            except (urllib.error.URLError, TimeoutError, OSError):
+                pass  # an older Worker (404) or no network: as before
             time.sleep(30)
             continue
         try:
@@ -620,6 +663,9 @@ def cmd_serve(_args) -> int:
             log(f"serve: could not reach the bridge: {e}")
             time.sleep(30)
             continue
+        if got.get("routed") != ROUTED[0]:
+            ROUTED[0] = bool(got.get("routed"))
+            log(f"serve: the Worker {'routes' if ROUTED[0] else 'does not route'} turns between runners (runner {RUNNER_ID})")
         if "command" in got:
             c = got["command"]
             if c["kind"] == "open_on_mac" and c.get("session"):

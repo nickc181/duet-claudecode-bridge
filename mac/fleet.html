@@ -171,6 +171,14 @@ button.stop:disabled { opacity: .5; cursor: default; }
     <button class="more" id="more" style="display:none"></button>
     <div class="repos" id="repos"></div>
   </section>
+
+  <section class="card runners" id="runners-card" style="display:none">
+    <h2>Runners</h2>
+    <table>
+      <thead><tr><th>State</th><th>Runner</th><th class="opt">Host</th><th>Last seen</th><th class="num">Slots</th><th class="num">Free RAM</th><th class="num">Sticky sessions</th></tr></thead>
+      <tbody id="runner-rows"></tbody>
+    </table>
+  </section>
 </main>
 <div class="tip" id="tip"></div>
 <div class="toast" id="toast"></div>
@@ -295,6 +303,16 @@ function table(f) {
       <td class="num c-stop">${s.stoppable ? `<button class="stop" data-id="${esc(s.bridge_id)}" data-name="${esc(s.name)}">Stop</button>` : ''}</td></tr>`;
   }).join('');
   $('repos').innerHTML = f.repos.map(r => `<span class="chip">${esc(r.repo)}: <b>${r.work}</b> / ${r.max} work turns</span>`).join('');
+  const rn = f.runners || [];
+  $('runners-card').style.display = rn.length ? '' : 'none';
+  $('runner-rows').innerHTML = rn.map(r => {
+    const st = r.down ? 'down' : r.live ? 'online' : 'stale';
+    const sl = r.slots || {};
+    return `<tr><td><span class="pill p-${st === 'online' ? 'running' : 'blocked'}">${st}</span>${r.duplicate ? '<div class="mini">two processes use this id</div>' : ''}</td>
+      <td>${esc(r.id)}</td><td class="opt">${esc(r.host || '–')}</td><td>${ago(r.last_seen)}</td>
+      <td class="num">${sl.busy ?? '–'} / ${sl.max ?? '–'}<div class="mini">work ${sl.work_busy ?? '–'} / ${sl.work_max ?? '–'}</div></td>
+      <td class="num">${r.free_pct == null ? '–' : r.free_pct + '%'}</td><td class="num">${r.sessions ?? 0}</td></tr>`;
+  }).join('');
 }
 
 async function getJSON(u) { const r = await fetch(u, {cache: 'no-store'}); if (!r.ok) throw new Error(r.status); return r.json(); }

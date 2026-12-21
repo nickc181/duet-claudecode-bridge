@@ -21,6 +21,9 @@ export interface Env {
   BRIDGE_TOKEN: string;
   APPROVAL_SIGNING_KEY?: string;  // secret: Ed25519 private key for signed approvals (src/approval.ts)
   APPROVAL_KID?: string;          // var: the key's id, written into every token
+  MULTI_RUNNER?: string;          // var: "1" turns on multi-machine routing (docs/MULTI-MACHINE.md); unset = one runner, as before
+  MULTI_RUNNER_HOME?: string;     // var: the runner_id that owns sessions with history from before routing (your first runner)
+  RUNNER_TOKENS?: string;         // secret, optional: JSON {"<runner_id>": "<sha256 hex of its token>"}; set by the owner only
 }
 
 const defaultHandler = {

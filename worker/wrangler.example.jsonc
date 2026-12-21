@@ -5,6 +5,8 @@
 //   BRIDGE_TOKEN      the bearer token the Mac checker sends to /bridge/*
 //   APPROVAL_SIGNING_KEY  optional: Ed25519 private key for signed approvals (src/approval.ts); needs var APPROVAL_KID too.
 //                     Unset (the default): signed approvals are off and an approval argument is refused.
+//   RUNNER_TOKENS     optional, multi-machine only: JSON {"<runner_id>": "<sha256 hex of that runner's token>"}, so each
+//                     runner's own token names it (docs/MULTI-MACHINE.md). Unset: every runner uses BRIDGE_TOKEN.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "duet-bridge",
@@ -21,6 +23,10 @@
     // Workspaces where start_session may use mode "work": a comma list, "*" for all, "" for none.
     // The Mac checks its own list too (work_workspaces / [work_default] in config.toml); keep them in step.
     "WORK_WORKSPACES": ""
+    // Multi-machine routing (docs/MULTI-MACHINE.md), off unless set. "1" routes each new session to the best runner;
+    // MULTI_RUNNER_HOME names the runner that owns sessions with history from before routing was on.
+    // "MULTI_RUNNER": "1",
+    // "MULTI_RUNNER_HOME": "<your first runner's runner_id>"
   },
   "kv_namespaces": [
     { "binding": "OAUTH_KV" }

@@ -63,6 +63,7 @@ class Base(unittest.TestCase):
                   mock.patch.object(fleet.bc, "BG_MAP", self.bg), mock.patch.object(fleet.bc, "INFLIGHT", self.inflight),
                   mock.patch.object(fleet, "worker_sessions", lambda: []),
                   mock.patch.object(fleet, "WORKER", fleet.Cache(lambda: [], 0)),
+                  mock.patch.object(fleet, "RUNNERS", fleet.Cache(lambda: [], 0)),
                   mock.patch.object(fleet, "_repo_mem", {}), mock.patch.object(fleet, "FLOG", self.dir / "fleet.log")):
             p.start()
             self.addCleanup(p.stop)
@@ -327,6 +328,23 @@ class Server(Base):
             self.assertEqual(self.req("GET", f"/api/costs?group={g}&days=7")[0], 200)
 
 
+class Runners(Base):
+    def test_runners_from_the_worker_registry(self):
+        reg = [{"id": "mac-1", "host": "mac-1.local", "sha": "abc", "live": True, "down": False, "last_seen": "2026-12-21T00:00:00Z",
+                "slots": {"busy": 1, "max": 3, "work_busy": 0, "work_max": 2}, "free_pct": 44, "workspaces": ["a"],
+                "sessions": 2, "duplicate": False}]
+        f = fleet.fleet(self.con, fleet.Costs(self.con), [], [], {}, free=40, swap_mb=None, runners=reg)
+        self.assertEqual(f["runners"], [{"id": "mac-1", "host": "mac-1.local", "last_seen": "2026-12-21T00:00:00Z",
+                                         "slots": {"busy": 1, "max": 3, "work_busy": 0, "work_max": 2}, "free_pct": 44,
+                                         "live": True, "down": False, "sessions": 2, "duplicate": False}])
+
+    def test_unreachable_or_unrouted_worker_gives_no_runners(self):
+        with mock.patch.object(fleet.bc, "call", side_effect=OSError("down")):
+            self.assertEqual(fleet.worker_runners(), [])
+        with mock.patch.object(fleet.bc, "call", return_value={"jobs": {}}):
+            self.assertEqual(fleet.worker_runners(), [])
+
+
 class Hourly(Base):
     def test_spend_per_hour_and_cache_ratio(self):
         day = time.strftime("%Y-%m-%d")
@@ -399,7 +417,8 @@ class Fleet(Base):
                       {"sessionId": "old-bg", "kind": "background", "state": "done", "cwd": "/x"}]
         f = fleet.fleet(self.con, fleet.Costs(self.con), sessions, agent_rows, ledger, free=40, swap_mb=(100.0, 4096.0))
         self.assertEqual(set(f), {"now", "dollar_label", "worker", "slots", "repos", "memory", "meter", "spend", "cache_hit", "active",
-                                  "sessions"})
+                                  "sessions", "runners"})
+        self.assertEqual(f["runners"], [])  # routing off: no runners section
         self.assertEqual(f["cache_hit"], {"today": 0.0, "d7": 0.0})  # the fixture call read no cache
         self.assertEqual(f["slots"], {"used": 2, "max": 4, "work_used": 2, "work_max": 3, "queued": 2})
         self.assertEqual(f["repos"], [{"repo": "proj", "path": "/r/proj", "work": 2, "max": 2}])

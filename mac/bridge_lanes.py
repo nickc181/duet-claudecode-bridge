@@ -15,6 +15,7 @@ and no process runs there. Otherwise both stay, and the log says why, once.
 """
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from bridge_common import CFG
@@ -152,6 +153,12 @@ def sweep(ended: set[str], active: set[str], log) -> None:
 def free_pct() -> int | None:
     """macOS's own free-memory percentage, or None where it cannot be read. Not swap use: macOS grows and keeps swap, so
     a healthy Mac often shows it nearly full while plenty of memory is free."""
+    if sys.platform.startswith("linux"):  # a Linux runner (multi-machine routing): MemAvailable of MemTotal
+        try:
+            m = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)
+            return int(int(m["MemAvailable"].split()[0]) * 100 / int(m["MemTotal"].split()[0]))
+        except (OSError, KeyError, ValueError, ZeroDivisionError):
+            return None
     try:
         r = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_level"], capture_output=True, text=True, timeout=10)
         return int(r.stdout)

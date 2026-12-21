@@ -3,6 +3,21 @@
 // Live Code windows hold a WebSocket here. The socket hibernates while idle, so it costs nothing.
 import { DurableObject } from "cloudflare:workers";
 import { DUET, migrateReaders, pruneReaders, readMessages, unreadByReader } from "./readers";
+import { AVOID_MS, DOWN_MS, LIVE_MS, type Pending, type Route, type RunnerInfo, infoFrom, mayTake, multiOn } from "./routing";
+
+// POST work with MULTI_RUNNER on: sessions with a pending message, by their oldest one, skipping sessions bound to
+// another runner (src/routing.ts picks among the rest). Uses the messages_to_code index. Bindings: allowWork (1/0),
+// runner id, limit.
+const PENDING_TURNS = `SELECT s.id, s.workspace, s.mode, s.turns, MIN(m.created_at) AS pending_since
+       FROM messages m JOIN sessions s ON s.id = m.session_id
+       LEFT JOIN routes r ON r.key = s.id
+       WHERE s.kind='headless' AND s.status='open' AND m.dir='to_code' AND m.taken_at IS NULL
+         AND (? OR s.mode != 'work') AND (r.runner IS NULL OR r.runner = ?)
+       GROUP BY s.id ORDER BY pending_since LIMIT ?`;
+
+// The oldest queued job of each workspace (SQLite returns the row that holds the MIN). No binding.
+const QUEUED_JOBS = `SELECT id, workspace, MIN(created_at) AS created_at FROM jobs WHERE status='queued'
+       GROUP BY workspace ORDER BY created_at`;
 
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
@@ -108,9 +123,15 @@ export class Mailbox extends DurableObject {
   private sql: SqlStorage;
   // Duet calls that are waiting for Code to answer. In memory only: a restart just ends the wait early.
   private waiters = new Set<() => void>();
+  // Multi-machine routing (src/routing.ts). Off: no routing tables, and none of the *Routed methods is called.
+  private multi: boolean;
+  private home: string;
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
+    const e = (env ?? {}) as { MULTI_RUNNER?: string; MULTI_RUNNER_HOME?: string };
+    this.multi = multiOn(e.MULTI_RUNNER);
+    this.home = (e.MULTI_RUNNER_HOME ?? "").trim();
     this.sql = ctx.storage.sql;
     // Windows ping every 30 seconds. Cloudflare answers this itself, so the ping does not wake the mailbox.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -149,6 +170,13 @@ export class Mailbox extends DurableObject {
     const cols = this.sql.exec("SELECT name FROM pragma_table_info('messages')").toArray().map((r) => String(r.name));
     if (!cols.includes("approval_token")) this.sql.exec("ALTER TABLE messages ADD COLUMN approval_token TEXT");
     if (!cols.includes("approval_quote")) this.sql.exec("ALTER TABLE messages ADD COLUMN approval_quote TEXT");
+    if (this.multi) this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS runners (id TEXT PRIMARY KEY, info TEXT NOT NULL, last_seen INTEGER NOT NULL, down_at INTEGER);
+      CREATE TABLE IF NOT EXISTS routes (key TEXT PRIMARY KEY, runner TEXT, bound_at TEXT, orphaned_at TEXT, avoid TEXT, avoid_until INTEGER);
+      CREATE INDEX IF NOT EXISTS routes_runner ON routes (runner);
+      CREATE TABLE IF NOT EXISTS claims (id TEXT PRIMARY KEY, key TEXT NOT NULL, runner TEXT NOT NULL, at TEXT NOT NULL, lost_at TEXT);
+      CREATE INDEX IF NOT EXISTS claims_key ON claims (key, runner);
+    `);
   }
 
   // The Mac asks for work every poll_secs. Without the indexes above and this trim, every ask read every old row
@@ -172,6 +200,10 @@ export class Mailbox extends DurableObject {
     this.sql.exec("DELETE FROM commands WHERE taken_at IS NOT NULL AND created_at < ?", cutoff);
     this.sql.exec("DELETE FROM requests WHERE created_at < ?", cutoff);
     pruneReaders(this.sql);
+    if (this.multi) {
+      this.sql.exec("DELETE FROM routes WHERE key NOT LIKE 'job:%' AND key NOT IN (SELECT id FROM sessions)");
+      this.sql.exec("DELETE FROM routes WHERE key LIKE 'job:%' AND substr(key,5) NOT IN (SELECT id FROM jobs WHERE status='running')");
+    }
     this.sql.exec(
       `DELETE FROM sessions WHERE status='ended' AND last_seen < ?
        AND id NOT IN (SELECT session_id FROM messages WHERE session_id IS NOT NULL)`, cutoff);
@@ -471,6 +503,7 @@ export class Mailbox extends DurableObject {
     const stuck = this.sql.exec(
       "UPDATE sessions SET status='open', busy_since=NULL WHERE status='busy' AND busy_since < ? RETURNING id", cutoff).toArray();
     for (const r of stuck) this.sendToDuet(String(r.id), "The Mac did not finish this turn within 2 hours.");
+    if (this.multi) this.expireClaims();
   }
 
   // ---- commands for the Mac ----
@@ -584,7 +617,272 @@ export class Mailbox extends DurableObject {
     return {
       jobs: counts, unread_reports: unread, unread_messages: byReader[DUET], unread_messages_by_reader: byReader,
       live_windows: this.freshSockets().length, last_mac_checkin: checkin,
+      ...(this.multi ? { runners: this.runnersStatus() } : {}),
     };
+  }
+
+  // ---- multi-machine routing (MULTI_RUNNER on; docs/MULTI-MACHINE.md) ----
+
+  // POST work, routed: check-in, failover sweep, then a command, a turn or a job this runner may take.
+  workRouted(id: string, host: string, body: Record<string, unknown>) {
+    this.register(id, host, body, true);
+    this.expireBusy();
+    const command = this.claimCommandRouted(id);
+    if (command) return { command, routed: true };
+    const turn = body.turns === false ? null : this.claimTurnRouted(id, body.work_turns !== false);
+    if (turn) return { turn, routed: true };
+    const job = body.jobs === false ? null : this.claimJobRouted(id);
+    return job ? { job, routed: true } : { routed: true };
+  }
+
+  // POST checkin: a runner that is alive but not claiming (its kill switch is on). It never counts as able to take
+  // a turn, whatever its body says, so no other runner waits for it.
+  checkinRouted(id: string, host: string, body: Record<string, unknown>): void {
+    this.register(id, host, { ...body, turns: false, jobs: false, work_turns: false }, false);
+  }
+
+  // The one-shot POST claim (`duet-bridge.py poll`): alive, but it sends no registry data; keep the last real one.
+  touchRunner(id: string, host: string): void {
+    const was = this.sql.exec("SELECT down_at FROM runners WHERE id=?", id).toArray()[0];
+    if (!was) this.register(id, host, {}, true);
+    this.sql.exec("UPDATE runners SET last_seen=?, down_at=NULL WHERE id=?", Date.now(), id);
+    if (was && was.down_at !== null) this.runnerBack(id);
+    this.sweepRunners();
+  }
+
+  private register(id: string, host: string, body: Record<string, unknown>, _claiming: boolean): void {
+    this.checkIn(host, body.slots);
+    const at = Date.now();
+    const info = infoFrom(id, host, body);
+    const old = this.sql.exec("SELECT info, down_at FROM runners WHERE id=?", id).toArray()[0];
+    const prev = old ? (JSON.parse(String(old.info)) as RunnerInfo) : null;
+    // Two live processes with one id alternate their instance nonces; a restart changes it once.
+    const flips = (prev?.flips ?? []).filter((t) => at - t < LIVE_MS);
+    if (prev?.instance && info.instance && prev.instance !== info.instance) flips.push(at);
+    info.flips = flips;
+    info.duplicate_reported = prev?.duplicate_reported ?? 0;
+    if (flips.length >= 2 && at - info.duplicate_reported > 60 * 60 * 1000) {
+      info.duplicate_reported = at;
+      this.addReport(`Two runners use the id ${id}`, `Two runner processes check in as '${id}' (host ${info.host}). Turns `
+        + "and sticky sessions cannot tell them apart. Give each its own runner_id and state_dir, or stop one.", "duet-bridge");
+    }
+    this.sql.exec(
+      `INSERT INTO runners (id,info,last_seen,down_at) VALUES (?,?,?,NULL)
+       ON CONFLICT(id) DO UPDATE SET info=excluded.info, last_seen=excluded.last_seen, down_at=NULL`,
+      id, JSON.stringify(info), at);
+    if (old && old.down_at !== null) this.runnerBack(id);
+    this.sweepRunners();
+  }
+
+  private liveRunners(): RunnerInfo[] {
+    return this.sql.exec("SELECT info FROM runners WHERE down_at IS NULL AND last_seen >= ?", Date.now() - LIVE_MS)
+      .toArray().map((r) => JSON.parse(String(r.info)) as RunnerInfo);
+  }
+
+  private route(key: string): Route | null {
+    return (this.sql.exec("SELECT runner, orphaned_at, avoid, avoid_until FROM routes WHERE key=?", key).toArray()[0] as unknown as Route) ?? null;
+  }
+
+  private bind(key: string, runner: string): void {
+    this.sql.exec(
+      `INSERT INTO routes (key,runner,bound_at) VALUES (?,?,?)
+       ON CONFLICT(key) DO UPDATE SET runner=excluded.runner, bound_at=excluded.bound_at, orphaned_at=NULL, avoid=NULL, avoid_until=NULL`,
+      key, runner, now());
+    // One more busy slot now, so the next runner's choice sees it before this runner's next check-in.
+    this.sql.exec("UPDATE runners SET info=json_set(info,'$.busy',json_extract(info,'$.busy')+1) WHERE id=?", runner);
+  }
+
+  // The runner itself and the other live runners, as routing sees them.
+  private field(id: string): [RunnerInfo, RunnerInfo[]] | null {
+    const live = this.liveRunners();
+    const me = live.find((r) => r.id === id);
+    return me ? [me, live.filter((r) => r.id !== id)] : null;
+  }
+
+  // Candidates are sessions, not message rows, and never sessions bound to another runner: queued follow-ups of a
+  // busy or offline runner's sessions cannot hide anyone else's.
+  claimTurnRouted(id: string, allowWork: boolean): { session: Session; messages: Message[]; turn_id: string } | null {
+    this.prune();
+    const f = this.field(id);
+    if (!f) return null;
+    for (const r of this.sql.exec(PENDING_TURNS, allowWork ? 1 : 0, id, 200).toArray()) {
+      const sid = String(r.id);
+      const p: Pending = { workspace: String(r.workspace), mode: String(r.mode), turns: Number(r.turns),
+        pending_since: Date.parse(String(r.pending_since)) };
+      if (!mayTake(f[0], f[1], p, this.route(sid), Date.now(), this.home)) continue;
+      const row = this.sql.exec(
+        "UPDATE sessions SET status='busy', busy_since=?, last_seen=? WHERE id=? AND status='open' RETURNING *",
+        now(), now(), sid).toArray()[0] as unknown as Session | undefined;
+      if (!row) continue;
+      const messages = this.sql.exec(
+        "UPDATE messages SET taken_at=? WHERE session_id=? AND dir='to_code' AND taken_at IS NULL RETURNING *",
+        now(), sid).toArray().map((m) => bare(m as unknown as Message));
+      messages.sort((a, b) => a.created_at.localeCompare(b.created_at));
+      this.bind(sid, id);
+      const turnId = newId("turn");
+      this.sql.exec("INSERT INTO claims (id,key,runner,at) VALUES (?,?,?,?)", turnId, sid, id, now());
+      return { session: row, messages, turn_id: turnId };
+    }
+    return null;
+  }
+
+  // The oldest queued job of each workspace, so one workspace's backlog cannot hide another's.
+  claimJobRouted(id: string): Job | null {
+    this.expireStale();
+    const f = this.field(id);
+    if (!f) return null;
+    for (const r of this.sql.exec(QUEUED_JOBS).toArray()) {
+      const p: Pending = { workspace: String(r.workspace), mode: "read", turns: 0, pending_since: Date.parse(String(r.created_at)) };
+      if (!mayTake(f[0], f[1], p, null, Date.now())) continue;
+      const job = this.sql.exec("UPDATE jobs SET status='running', started_at=? WHERE id=? AND status='queued' RETURNING *",
+        now(), String(r.id)).toArray()[0] as unknown as Job | undefined;
+      if (!job) continue;
+      this.bind(`job:${job.id}`, id);
+      return job;
+    }
+    return null;
+  }
+
+  // An open_on_mac for a bound session goes only to the runner that holds its conversation.
+  claimCommandRouted(id: string): (Command & { session: Session | null }) | null {
+    for (const c of this.sql.exec("SELECT id, session_id FROM commands WHERE taken_at IS NULL ORDER BY created_at LIMIT 20").toArray()) {
+      const owner = this.route(String(c.session_id))?.runner;
+      if (owner && owner !== id) continue;
+      const row = this.sql.exec("UPDATE commands SET taken_at=? WHERE id=? AND taken_at IS NULL RETURNING id, kind, session_id, created_at",
+        now(), String(c.id)).toArray()[0] as unknown as Command | undefined;
+      if (row) return { ...row, session: this.getSession(row.session_id) };
+    }
+    return null;
+  }
+
+  // A finish lands on the turn it answers: the claim named by turnId. Without one (an older runner), only when that is
+  // unambiguous: this runner's only claim on the session, else its current (not lost) claim; a lost claim beside a
+  // current one is left to the 2-hour limit (the finish cannot say which turn it answers, and a rebooted runner's lost
+  // turn is gone). A lost claim's own finish still delivers its answer; it never keeps the session busy.
+  // A finish from a runner that holds no claim and does not hold the session is ignored.
+  finishTurnRouted(id: string, sessionId: string, ok: boolean, reply: string, started: boolean, turnId = ""): Session | null {
+    const mine = turnId
+      ? this.sql.exec("SELECT * FROM claims WHERE id=? AND key=? AND runner=?", turnId, sessionId, id).toArray()
+      : this.sql.exec("SELECT * FROM claims WHERE key=? AND runner=? ORDER BY at, rowid", sessionId, id).toArray();
+    const claim = mine.length === 1 ? mine[0] : mine.find((c) => c.lost_at === null);
+    if (!claim) {
+      const owner = this.route(sessionId)?.runner;
+      if ((owner && owner !== id) || turnId) return this.getSession(sessionId);
+      return this.finishTurn(sessionId, ok, reply, started);  // a turn claimed before routing was on
+    }
+    this.sql.exec("DELETE FROM claims WHERE id=?", String(claim.id));
+    if (claim.lost_at === null) return this.finishTurn(sessionId, ok, reply, started);
+    this.sql.exec("UPDATE sessions SET turns=turns+?, last_seen=? WHERE id=?", ok || started ? 1 : 0, now(), sessionId);
+    this.sendToDuet(sessionId, `Runner ${id} is back; this is the answer to the turn it ran while it was offline.\n\n`
+      + (ok ? reply : `Claude Code could not finish this turn. ${reply}`));
+    return this.getSession(sessionId);
+  }
+
+  finishJobRouted(id: string, jobId: string, ok: boolean, result: string): Job | null {
+    const owner = this.route(`job:${jobId}`)?.runner;
+    if (owner && owner !== id) return this.getJob(jobId);
+    this.sql.exec("DELETE FROM routes WHERE key=?", `job:${jobId}`);
+    return this.finishJob(jobId, ok, result);
+  }
+
+  // The runner cannot start a claimed turn of a session with no history (no folder, its repo is full): it goes back
+  // to the queue unanswered, and this runner is skipped for it for AVOID_MS. A session with history stays bound.
+  releaseTurnRouted(id: string, sessionId: string, messageIds: string[], turnId = ""): Session | null {
+    const s = this.getSession(sessionId);
+    if (!s || !s.busy_since || this.route(sessionId)?.runner !== id) return s;
+    this.sql.exec("UPDATE sessions SET status=CASE WHEN status='ended' THEN 'ended' ELSE 'open' END, busy_since=NULL WHERE id=?", sessionId);
+    if (turnId) this.sql.exec("DELETE FROM claims WHERE id=? AND runner=?", turnId, id);
+    else this.sql.exec("DELETE FROM claims WHERE key=? AND runner=? AND lost_at IS NULL", sessionId, id);
+    if (s.status !== "ended") {
+      for (const m of messageIds.slice(0, 200)) {
+        this.sql.exec("UPDATE messages SET taken_at=NULL WHERE id=? AND session_id=? AND dir='to_code'", String(m), sessionId);
+      }
+    }
+    if (s.turns === 0) {
+      this.sql.exec("UPDATE routes SET runner=NULL, avoid=?, avoid_until=? WHERE key=?", id, Date.now() + AVOID_MS, sessionId);
+    }
+    return this.getSession(sessionId);
+  }
+
+  // Claims older than the 2-hour turn limit: a lost one (its runner was down) is failed now, and its session, if it
+  // has no history and its runner is still down, is freed. Running ones were failed by expireBusy.
+  private expireClaims(): void {
+    const cutoff = new Date(Date.now() - STALE_RUNNING_MS).toISOString();
+    for (const c of this.sql.exec("DELETE FROM claims WHERE at < ? RETURNING key, runner, lost_at", cutoff).toArray()) {
+      if (c.lost_at === null) continue;
+      const key = String(c.key);
+      this.sendToDuet(key, `Runner ${String(c.runner)} did not come back within 2 hours, so the turn it was running failed.`);
+      const s = this.getSession(key);
+      const down = this.sql.exec("SELECT 1 FROM runners WHERE id=? AND down_at IS NOT NULL", String(c.runner)).toArray().length;
+      if (s && s.turns === 0 && down) this.sql.exec("DELETE FROM routes WHERE key=? AND runner=?", key, String(c.runner));
+    }
+  }
+
+  // Runners silent for DOWN_MS are marked down, once each.
+  private sweepRunners(): void {
+    for (const r of this.sql.exec("SELECT id FROM runners WHERE down_at IS NULL AND last_seen < ?", Date.now() - DOWN_MS).toArray()) {
+      this.runnerDown(String(r.id));
+    }
+  }
+
+  // Silence is not failure: a Worker or network outage looks the same. A running turn is NOT failed: its claim is
+  // kept (lost) so the answer still lands if the runner comes back, and only the 2-hour limit fails it. Its session is
+  // opened, so new messages queue (still for this runner: it holds the conversation). A session with no history and
+  // no running turn is freed for any runner; one with history waits (orphaned). Jobs keep running to their 2-hour
+  // limit. One report says all of it.
+  private runnerDown(id: string): void {
+    this.sql.exec("UPDATE runners SET down_at=? WHERE id=?", Date.now(), id);
+    const lines: string[] = [];
+    for (const r of this.sql.exec("SELECT key FROM routes WHERE runner=?", id).toArray()) {
+      const key = String(r.key);
+      if (key.startsWith("job:")) {
+        const job = this.getJob(key.slice(4));
+        if (job?.status === "running") lines.push(`- job ${job.id} (${job.title}): still counted as running; fails at the 2-hour limit unless ${id} finishes it`);
+        continue;
+      }
+      const s = this.getSession(key);
+      if (!s || s.status === "ended") { this.sql.exec("DELETE FROM routes WHERE key=?", key); continue; }
+      if (s.busy_since) {
+        this.sql.exec("UPDATE claims SET lost_at=? WHERE key=? AND runner=? AND lost_at IS NULL", now(), key, id);
+        this.sql.exec("UPDATE sessions SET status='open', busy_since=NULL, last_seen=? WHERE id=?", now(), key);
+        this.sql.exec("UPDATE routes SET orphaned_at=? WHERE key=?", now(), key);
+        this.sendToDuet(key, `Runner ${id} went silent while it ran this turn. Its answer still arrives here if ${id} comes back; `
+          + "after 2 hours the turn counts as failed.");
+        lines.push(`- session ${key} (${s.name}): its turn was running; waits for ${id} (answer delivered if it comes back)`);
+      } else if (s.turns === 0) {
+        this.sql.exec("DELETE FROM routes WHERE key=?", key);
+        lines.push(`- session ${key} (${s.name}): no turn had run, so it is free for another runner`);
+      } else {
+        this.sql.exec("UPDATE routes SET orphaned_at=? WHERE key=?", now(), key);
+        this.sendToDuet(key, `This session's runner ${id} is offline. Its conversation lives on that machine, so the session waits `
+          + "for it to come back; start a new session to continue elsewhere.");
+        lines.push(`- session ${key} (${s.name}): orphaned, waits for ${id} (its conversation is there)`);
+      }
+    }
+    this.addReport(`Runner ${id} is offline`, `Runner ${id} has not checked in for ${DOWN_MS / 1000} seconds.\n`
+      + (lines.length ? lines.join("\n") : "It held no sessions or jobs."), "duet-bridge");
+  }
+
+  private runnerBack(id: string): void {
+    const back = this.sql.exec("UPDATE routes SET orphaned_at=NULL WHERE runner=? AND orphaned_at IS NOT NULL RETURNING key", id).toArray();
+    for (const r of back) this.sendToDuet(String(r.key), `Runner ${id} is back; this session continues there.`);
+    this.addReport(`Runner ${id} is back`, `Runner ${id} checked in again.`
+      + (back.length ? ` Sessions that waited for it: ${back.map((r) => String(r.key)).join(", ")}.` : ""), "duet-bridge");
+  }
+
+  private runnersStatus() {
+    const held: Record<string, number> = {};
+    for (const r of this.sql.exec("SELECT runner, COUNT(*) AS n FROM routes WHERE runner IS NOT NULL AND key NOT LIKE 'job:%' GROUP BY runner").toArray()) {
+      held[String(r.runner)] = Number(r.n);
+    }
+    return this.sql.exec("SELECT * FROM runners ORDER BY id").toArray().map((r) => {
+      const i = JSON.parse(String(r.info)) as RunnerInfo;
+      const seen = Number(r.last_seen);
+      return { id: i.id, host: i.host, sha: i.sha, live: r.down_at === null && Date.now() - seen < LIVE_MS, down: r.down_at !== null,
+        last_seen: new Date(seen).toISOString(), slots: { busy: i.busy, max: i.max, work_busy: i.work_busy, work_max: i.work_max },
+        free_pct: i.free_pct, workspaces: i.workspaces, sessions: held[i.id] ?? 0,
+        duplicate: (i.flips ?? []).filter((t) => Date.now() - t < LIVE_MS).length >= 2 };
+    });
   }
 
   // ---- backup ----

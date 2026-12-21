@@ -405,6 +405,16 @@ def worker_sessions() -> list[dict] | None:
         return None
 
 
+def worker_runners() -> list[dict]:
+    """The Worker's runner registry (multi-machine routing): [] when routing is off or the Worker is out of reach."""
+    try:
+        return bc.call("GET", "status").get("runners") or []
+    except SystemExit:
+        return []
+    except Exception:
+        return []
+
+
 def agents() -> list[dict]:
     try:
         r = subprocess.run([bc.CLAUDE, "agents", "--json", "--all"], capture_output=True, text=True, timeout=30)
@@ -428,6 +438,7 @@ class Cache:
 
 WORKER = Cache(worker_sessions, 15)
 AGENTS = Cache(agents, 5)
+RUNNERS = Cache(worker_runners, 15)
 
 
 def refresh_links(con, sessions: list[dict] | None = None) -> None:
@@ -630,7 +641,8 @@ def iso(ts: float | None) -> str | None:
 FETCH = object()  # fleet()'s default: read the live value
 
 
-def fleet(con, costs: Costs, sessions=FETCH, agent_rows=FETCH, ledger=FETCH, free=FETCH, swap_mb=FETCH) -> dict:
+def fleet(con, costs: Costs, sessions=FETCH, agent_rows=FETCH, ledger=FETCH, free=FETCH, swap_mb=FETCH,
+          runners=FETCH) -> dict:
     """The /api/fleet document. Each argument defaults to the live value (tests pass fixtures; sessions None means
     the Worker is out of reach)."""
     cfg = bc.CFG
@@ -639,6 +651,7 @@ def fleet(con, costs: Costs, sessions=FETCH, agent_rows=FETCH, ledger=FETCH, fre
     ledger = read_json(bc.INFLIGHT) if ledger is FETCH else ledger
     free = free_pct() if free is FETCH else free
     swap_mb = swap() if swap_mb is FETCH else swap_mb
+    runners = RUNNERS.get() if runners is FETCH else runners
     bg = read_json(bc.BG_MAP)
     buckets = costs.buckets()
     today = date.today().isoformat()
@@ -751,6 +764,9 @@ def fleet(con, costs: Costs, sessions=FETCH, agent_rows=FETCH, ledger=FETCH, fre
         "cache_hit": {"today": cache_ratio(buckets, today), "d7": cache_ratio(buckets, d7)},
         "active": sum(1 for r in rows if r["state"] in ("running", "queued", "blocked")),
         "sessions": rows,
+        # Multi-machine routing: every runner the Worker knows ([] with routing off). Shown only when there are any.
+        "runners": [{k: r.get(k) for k in ("id", "host", "last_seen", "slots", "free_pct", "live", "down", "sessions", "duplicate")}
+                    for r in runners or []],
     }
 
 

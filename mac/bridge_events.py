@@ -44,12 +44,12 @@ from pathlib import Path
 import bridge_common
 import bridge_continue
 import bridge_state
-from bridge_common import CFG, CONFIG_FILE, REPORTS_FILE, call, expand, log, work_workspaces
+from bridge_common import CFG, CONFIG_FILE, REPORTS_FILE, STATE_DIR, call, expand, log, work_workspaces
 
 CONFIG = CONFIG_FILE.parent / "events.toml"
-STATE = CONFIG_FILE.parent / "duet-events-state.json"
+STATE = STATE_DIR / "duet-events-state.json"
 OFF = CONFIG_FILE.parent / "duet-events.OFF"
-TURNS = CONFIG_FILE.parent / "duet-turns.jsonl"
+TURNS = STATE_DIR / "duet-turns.jsonl"
 SENDER = "bridge-events"
 CT = bridge_continue.CT  # the configured timezone (config.toml timezone / DUET_BRIDGE_TZ, default UTC)
 GUARDRAIL = ("Investigate and report back. Do not merge, push to main, or rerun or dispatch any workflow. "

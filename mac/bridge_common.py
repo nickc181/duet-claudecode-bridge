@@ -45,8 +45,14 @@ TOKEN_FILE = Path(os.environ.get("DUET_BRIDGE_TOKEN_FILE") or CFG.get("token_fil
 # Keep the runner's token out of every child process, including Claude Code.
 ENV_TOKEN = os.environ.pop("DUET_BRIDGE_TOKEN", None)
 OFF_FILE = CONFIG_FILE.parent / "duet-bridge.OFF"
+# Multi-machine routing (docs/MULTI-MACHINE.md): this runner's name for the Worker, and the folder for every file it
+# writes, so two runners on one machine (each with its own config file) never share a ledger, map or outbox.
+# state_dir unset: the config file's folder, as before.
+RUNNER_ID = re.sub(r"[^A-Za-z0-9._-]", "", str(CFG.get("runner_id") or socket.gethostname().split(".")[0]))[:60] or "default"
+STATE_DIR = Path(CFG["state_dir"]).expanduser() if CFG.get("state_dir") else CONFIG_FILE.parent
+STATE_DIR.mkdir(parents=True, exist_ok=True)
 DEFAULT_LOG = "~/AppData/Local/duet-bridge/duet-bridge.log" if IS_WINDOWS else "~/Library/Logs/duet-bridge.log"
-LOG = Path(CFG.get("log_file") or DEFAULT_LOG).expanduser()
+LOG = Path(CFG.get("log_file") or (STATE_DIR / "duet-bridge.log" if CFG.get("state_dir") else DEFAULT_LOG)).expanduser()
 # Tests point these at stand-ins.
 CLAUDE = os.environ.get("DUET_BRIDGE_CLAUDE", "claude")
 OPENER = os.environ.get("DUET_BRIDGE_OPENER", "")
@@ -73,18 +79,18 @@ except policy.PolicyError as _e:
     sys.exit(f"duet-bridge: {_e}")
 # Session turns run as background sessions (claude --bg), so they show in your agent view (`claude agents`).
 # --bg picks its own conversation id, so this file maps the bridge's claude_id to it.
-BG_MAP = CONFIG_FILE.parent / "duet-bg-sessions.json"
+BG_MAP = STATE_DIR / "duet-bg-sessions.json"
 # A background session does not inherit the runner's environment, so these also go in --settings "env".
 # Without it, the claude.ai connectors (Gmail and the rest) load in background sessions.
 RUN_ENV = {**CFG.get("job_env", {}), "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 RUN_ENV.pop("DUET_BRIDGE_TOKEN", None)
 # A background session saves its options, including this path, so it must outlive the turn.
-MCP_FILE = CONFIG_FILE.parent / "duet-mcp-readonly.json"
+MCP_FILE = STATE_DIR / "duet-mcp-readonly.json"
 BG_POLL_SECS = 5
 # Turns in flight, so a restarted runner can pick them up again instead of leaving them busy on the Worker.
-INFLIGHT = CONFIG_FILE.parent / "duet-inflight.json"
+INFLIGHT = STATE_DIR / "duet-inflight.json"
 # End-of-turn state reports waiting to be posted, and the turns already reported (bridge_state.py).
-REPORTS_FILE = CONFIG_FILE.parent / "duet-reports.json"
+REPORTS_FILE = STATE_DIR / "duet-reports.json"
 # Right after boot or launch the daemon can list a session as working before it has a pid: not dead yet.
 NO_PID_GRACE_SECS = 60
 # The serve loop ticks every poll; if it has not ticked for this long it is stuck, and launchd restarts a dead runner.
@@ -169,6 +175,7 @@ def call(method: str, path: str, body: dict | None = None) -> dict:
         "Authorization": f"Bearer {token()}",
         "Content-Type": "application/json",
         "X-Bridge-Host": socket.gethostname(),
+        "X-Bridge-Runner": RUNNER_ID,
         "User-Agent": "duet-bridge/2",
     })
     # `wrangler dev` serves a self-signed certificate; trust it for localhost only.
@@ -187,6 +194,40 @@ def workspace_dir(name: str) -> Path | None:
         return None
     path = Path(raw).expanduser()
     return path if path.is_dir() else None
+
+
+_SHA: list[str] = []
+# A nonce per runner process: the Worker flags two live processes that report one runner_id.
+INSTANCE = os.urandom(8).hex()
+# One serve process per runner_id per machine: an flock held for the process's life (released when it dies).
+LOCK_DIR = Path(os.environ.get("DUET_BRIDGE_LOCK_DIR") or Path(tempfile.gettempdir()) / "duet-bridge-runners")
+_lock_fd: list = []
+
+
+def hold_runner_lock() -> bool:
+    """False when another live process already serves this runner_id here. Windows: no check (always True)."""
+    if IS_WINDOWS:
+        return True
+    import fcntl
+    LOCK_DIR.mkdir(parents=True, exist_ok=True)
+    f = (LOCK_DIR / f"{RUNNER_ID}.lock").open("a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return False
+    _lock_fd.append(f)
+    return True
+
+
+def runner_info(free_pct: int | None) -> dict:
+    """The registry part of a POST work body (multi-machine routing): who this runner is and which workspaces it can
+    serve (configured names whose folder exists here). A Worker without MULTI_RUNNER ignores it."""
+    if not _SHA:
+        _SHA.append(git_sha())
+    return {"id": RUNNER_ID, "instance": INSTANCE, "host": socket.gethostname(), "sha": _SHA[0], "free_pct": free_pct,
+            "min_free_pct": int(CFG.get("work_min_free_pct", 15)),
+            "workspaces": sorted(n for n in CFG.get("workspaces", {}) if workspace_dir(n) is not None)}
 
 
 def mcp_config() -> dict:
@@ -323,8 +364,16 @@ def reconcile_action(a: dict | None) -> str:
 
 
 def git_sha() -> str:
+    """The checkout's short commit; without git (an install unpacked from `git archive`, e.g. the second-machine kit) the
+    commit the installer wrote to VERSION at the top of the install; "?" when neither says."""
     try:
-        return subprocess.run(["git", "-C", str(HERE), "rev-parse", "--short", "HEAD"],
-                              capture_output=True, text=True, timeout=10).stdout.strip() or "?"
+        sha = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
+        sha = ""
+    if sha:
+        return sha
+    try:
+        return re.sub(r"[^0-9a-f]", "", (REPO / "VERSION").read_text().strip().lower())[:12] or "?"
+    except OSError:
         return "?"

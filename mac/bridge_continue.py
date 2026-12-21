@@ -36,13 +36,13 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import bridge_state
-from bridge_common import CFG, CONFIG_FILE, REPORTS_FILE, log
+from bridge_common import CFG, CONFIG_FILE, REPORTS_FILE, STATE_DIR, log
 
 # The clock for quiet hours and the daily cap: timezone in config.toml (an IANA name), else DUET_BRIDGE_TZ, else UTC.
 TZ_NAME = CFG.get("timezone") or os.environ.get("DUET_BRIDGE_TZ") or "UTC"
 CT = ZoneInfo(TZ_NAME)
 CONFIG = CONFIG_FILE.parent / "continue.toml"
-STATE = CONFIG_FILE.parent / "duet-continue-state.json"
+STATE = STATE_DIR / "duet-continue-state.json"
 OFF = CONFIG_FILE.parent / "duet-continue.OFF"
 DEFAULT_CAP = 24
 MAX_FAILS = 2

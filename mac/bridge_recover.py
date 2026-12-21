@@ -44,7 +44,8 @@ def reconcile(rt, pool) -> dict:
                 if e.get("sid"):
                     rt.stop_bg(rt.find_agent(e["sid"]))
                 rt.log(f"serve: in-flight turn {bridge_id} after restart: session ended, not re-attached")
-                rt.finish_turn(sid, False, rt.ENDED_REPLY, rt.conversation_exists(e["claude_id"]), more[0], None, more[2])
+                rt.finish_turn(sid, False, rt.ENDED_REPLY, rt.conversation_exists(e["claude_id"]), more[0], None, more[2],
+                               turn_id=(e.get("session") or e.get("turn") or {}).get("turn_id", ""))
                 continue
             if e.get("queued"):  # claimed but parked behind another turn on its checkout or repo: park it again
                 rt.PARKED.append(e["turn"])
