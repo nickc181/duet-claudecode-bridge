@@ -7,6 +7,7 @@ config.toml blocks (tests/work_overrides.toml plus the read-mode allowed_tools o
 """
 import importlib.machinery
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -208,6 +209,21 @@ class Import(unittest.TestCase):
         for text in ("", None):
             out = policy.import_config(cfg, text or "")
             self.assertEqual(policy.compile_policy(tomllib.loads(out)), keys)
+
+    def test_import_keeps_the_signed_approval_settings(self):
+        # A config that trusts a signing key: mode, public_keys and a workspace's keys survive the round trip.
+        keys = json.loads(json.dumps(compiled()))
+        kid, pub = "example-key-1", "A" * 43       # placeholder: base64url of 32 zero bytes
+        keys["work_default"].update(approval_mode="both", approval_public_keys={kid: pub})
+        keys.setdefault("workspace_work_overrides", {}).setdefault("sandboxed", {}).update(
+            approval_mode="signed", approval_keys=[kid])
+        out = policy.import_config({"workspaces": WORKSPACES, **keys})
+        self.assertEqual(policy.compile_policy(tomllib.loads(out)), keys)
+        p = tomllib.loads(out)
+        self.assertEqual(p["default"]["approval"]["mode"], "both")
+        self.assertEqual(p["default"]["approval"]["public_keys"], {kid: pub})
+        ap = p["workspace"]["sandboxed"]["approval"]
+        self.assertEqual((ap["mode"], ap["keys"]), ("signed", [kid]))
 
     def test_comment_lines_become_groups(self):
         text = 'x = 1\n[work_default]\ndenied_tools = [\n  # git stuff\n  "A", "B",\n  # more\n  "C"]\n'

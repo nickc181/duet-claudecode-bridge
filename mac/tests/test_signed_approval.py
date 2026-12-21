@@ -31,6 +31,7 @@ KID, PUB = TOK["kid"], TOK["public_key"]
 def cfg(mode: str | None = "both", **work_default) -> dict:
     c = {"model": "opus", "workspaces": {w: "/tmp" for w in WORKSPACES}, **json.loads(json.dumps(compiled()))}
     c["work_default"]["approval_public_keys"] = {KID: PUB}
+    c["work_default"].pop("approval_mode", None)    # mode=None: text, whatever the live policy says
     if mode:
         c["work_default"]["approval_mode"] = mode
     c["work_default"].update(work_default)

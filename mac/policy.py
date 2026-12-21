@@ -561,6 +561,9 @@ def import_config(cfg: dict, text: str = "") -> str:
         table("default.work", lines, subs, src.table_comments("work_default"))
         ap = [f"relayed = {'true' if wd['relayed_approval'] else 'false'}"] if "relayed_approval" in wd else []
         ap += [f"channels = {_array(wd['relayed_approval_channels'])}"] if "relayed_approval_channels" in wd else []
+        ap += [f"mode = {json.dumps(wd['approval_mode'])}"] if "approval_mode" in wd else []
+        ap += ["public_keys = { " + ", ".join(f"{json.dumps(k)} = {json.dumps(v)}" for k, v in
+                                               wd["approval_public_keys"].items()) + " }"] if "approval_public_keys" in wd else []
         table("default.approval", ap, [], ["# Relayed approval (OWNER-APPROVAL blocks, mac/bridge_approval.py)."])
     order = list(cfg.get("workspaces", {}))
     names = order + [w for w in {**keys.get("workspace_overrides", {}), **keys.get("workspace_work_overrides", {})}
@@ -595,6 +598,8 @@ def import_config(cfg: dict, text: str = "") -> str:
             table(f"workspace.{ws}.work", lines, subs, src.table_comments(st))
             ap = [f"relayed = {'true' if wo['relayed_approval'] else 'false'}"] if "relayed_approval" in wo else []
             ap += [f"channels = {_array(wo['relayed_approval_channels'])}"] if "relayed_approval_channels" in wo else []
+            ap += [f"mode = {json.dumps(wo['approval_mode'])}"] if "approval_mode" in wo else []
+            ap += [f"keys = {_array(wo['approval_keys'])}"] if "approval_keys" in wo else []
             table(f"workspace.{ws}.approval", ap, [])
     result = "\n".join(out).rstrip() + "\n"
     if compile_policy(tomllib.loads(result)) != keys:

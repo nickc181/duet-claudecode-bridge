@@ -61,6 +61,10 @@ public_keys = { "main-2026" = "<the printed public key>" }
 keys = ["main-2026"]                           # optional: narrow the trusted keys for one workspace
 ```
 
+`mode = "both"` is a safe first step: signed approvals count, and text blocks still work as a fallback. If you keep
+your rules in `config.toml` instead, `duet-policy import` carries `mode`, `public_keys` and a workspace's `keys` into
+the policy it writes.
+
 Check a token offline before you rely on it: `mac/tools/duet-policy explain <ws> --approval token.json` prints what it
 would unlock or why it is refused, without using its nonce.
 
