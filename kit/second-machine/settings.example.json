@@ -1,0 +1,16 @@
+{
+  "runner_id": "second",
+  "settings": {
+    "url": "https://duet-bridge.<your-subdomain>.workers.dev",
+    "model": "opus",
+    "timeout_secs": 1800,
+    "work_timeout_secs": 3600,
+    "poll_secs": 30,
+    "bg_idle_hours": 8,
+    "policy_file": "policy.toml"
+  },
+  "workspaces": {
+    "example": { "path": "~/code/example", "remote": "git@github.com:<owner>/example.git" }
+  },
+  "auto_worktree_repos": []
+}

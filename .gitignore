@@ -1,6 +1,8 @@
 .DS_Store
 __pycache__/
 node_modules/
+# a node_modules symlink to a shared install is a file, which node_modules/ does not match
+node_modules
 .wrangler/
 .dev.vars
 mac/config.toml
@@ -51,3 +53,5 @@ lite/mac/config.toml
 lite/mac/duet-bridge-lite.OFF
 lite/mac/duet-lite-bg-sessions.json
 lite/mac/duet-lite-mcp-readonly.json
+# second-machine kit: the built payload holds your code archive and settings
+kit/second-machine/payload/
