@@ -61,7 +61,7 @@ node test/stop-hook.mjs                              # Stop hook (no Worker need
 
 `python3 -m unittest discover -s mac/tests` (and `-s lite/mac/tests`) runs the same runner tests without pytest. CI (`.github/workflows/`) runs them on macOS, Linux and Windows, plus the Worker checks, on each pull request.
 
-The Worker end-to-end tests, `npm run check` and `npm run test:reads` (each poll query must use an index) need `npm install` and, for e2e, a local `wrangler dev`. See [docs/SETUP.md](docs/SETUP.md#tests).
+The Worker end-to-end tests, `npm run check` and `npm run test:reads` (each poll query must use an index) need `npm install` in `worker/` (and in `channel/` for `test/channel.mjs`) and, for e2e, a local `wrangler dev`. See [docs/SETUP.md](docs/SETUP.md#tests).
 
 ## Stricter setups
 

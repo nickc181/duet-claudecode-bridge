@@ -110,10 +110,12 @@ npm install
 printf 'OWNER_PASSPHRASE=dev-only-passphrase\nBRIDGE_TOKEN=dev-only-bridge-token\nPUBLIC_URL=https://localhost:18787\n' > .dev.vars
 PORT=18787 npm run dev                                   # terminal 1: fresh local store, WORKSPACES=default,example
 BRIDGE_URL=https://localhost:18787 npm test              # terminal 2
+(cd ../channel && npm ci)                                # once: test/channel.mjs loads the channel's MCP SDK
 BRIDGE_URL=https://localhost:18787 node test/channel.mjs
+BRIDGE_URL=https://localhost:18787 node test/e2e-readers.mjs
 npm run check                                            # type-check
 npm run approval:testkey                                 # optional: a THROWAWAY signing key into .dev.vars, then restart dev and
 APPROVAL_PUBKEY=<printed key> BRIDGE_URL=https://localhost:18787 node test/e2e-approvals.mjs   # (see the file for the off run)
 ```
 
-Each `npm test` run ends with a 15-minute sign-in lock, so restart `npm run dev` before the next run.
+Each `npm test` run ends with a 15-minute sign-in lock, so restart `npm run dev` before the next end-to-end script (`channel.mjs`, `e2e-readers.mjs` and `e2e-approvals.mjs` all sign in first).
