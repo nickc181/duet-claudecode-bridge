@@ -10,10 +10,11 @@ You ask Claude Duet (or any claude.ai chat) for work. The bridge starts a Claude
 git clone https://github.com/<owner>/duet-claudecode-bridge.git
 cd duet-claudecode-bridge/worker
 npm install && npx wrangler login && ./setup.sh   # deploys your private relay Worker
+                                                  # then edit mac/config.toml ([workspaces]) and WORKSPACES in worker/wrangler.jsonc
 cd ../mac && ./install.sh                          # installs the Mac runner under launchd
 ```
 
-Then add the Worker URL as a custom connector in claude.ai (Settings > Connectors). Full guide: [docs/SETUP.md](docs/SETUP.md). Adding a second machine: [docs/MULTI-MACHINE.md](docs/MULTI-MACHINE.md).
+Then add the connector URL that setup.sh prints (your Worker URL ending in /mcp) as a custom connector in claude.ai (Settings > Connectors). Full guide: [docs/SETUP.md](docs/SETUP.md). Adding a second machine: [docs/MULTI-MACHINE.md](docs/MULTI-MACHINE.md).
 
 ### You might need these first
 
