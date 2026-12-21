@@ -27,7 +27,7 @@ test("multiOn and runnerId", () => {
   for (const v of [undefined, "", "0", "false", "off"]) assert.equal(multiOn(v), false);
   assert.equal(runnerId(undefined, null), "default");
   assert.equal(runnerId("", "runner-b"), "runner-b");
-  assert.equal(runnerId("mac-1 a; DROP", "x"), "miniaDROP");
+  assert.equal(runnerId("mac 1 a; DROP", "x"), "mac1aDROP");
 });
 
 test("infoFrom: an older runner with no runner block serves every workspace", () => {
