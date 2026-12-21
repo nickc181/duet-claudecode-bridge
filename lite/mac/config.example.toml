@@ -1,0 +1,41 @@
+# Duet Bridge Lite runner settings. Copy this file to config.toml (worker/setup.sh does it for you).
+# config.toml is gitignored: it holds your folder paths.
+# Every session is read-only. There is no work mode, so no work-mode settings exist.
+
+url = ""                                    # the Worker URL, no trailing slash. setup.sh fills it in. Empty = the runner does nothing.
+token_file = "~/.duet-bridge-lite-token"    # bearer token the Mac sends to the Worker. setup.sh makes it.
+log_file = "~/Library/Logs/duet-bridge-lite.log"
+model = "opus"
+timeout_secs = 1800                    # one turn may run this long
+max_parallel = 2                       # how many turns run at the same time
+poll_secs = 30                         # how often serve asks the Worker for work when idle
+bg_idle_hours = 8                      # a quiet session is closed and leaves `claude agents` after this long
+
+# Tools a run may use. Everything else is refused (--permission-mode dontAsk).
+# Add read-only MCP tools by full name ("mcp__calendar__list_events") or a whole server ("mcp__calendar").
+allowed_tools = ["Read", "Glob", "Grep"]
+
+# Tools that are refused even when allowed_tools would allow them. If you leave this out,
+# duet-bridge-lite.py uses DEFAULT_DENIED: no shell, no edits, no web, no sub-agents, no scheduling,
+# no messages to other sessions, and no reads of dotfiles. If you set it, you replace that list.
+# denied_tools = [...]
+
+# Names a Duet session may give, and the folder each one runs in.
+# The names must match WORKSPACES in lite/worker/wrangler.jsonc.
+[workspaces]
+home = "~/Documents"
+notes = "~/Notes"
+
+# The ONLY MCP servers a run loads (--strict-mcp-config). Leave out anything that can send or write.
+# A local server:
+# [mcp_servers.calendar]
+# command = "~/mcp/calendar/.venv/bin/python"
+# args = ["~/mcp/calendar/server.py"]
+# A remote server:
+# [mcp_servers.docs]
+# url = "https://example.com/mcp"
+
+# Extra environment variables for each run, for example a flag your own hooks read
+# to stay quiet in unattended runs.
+[job_env]
+# MY_HOOKS_HEADLESS = "1"

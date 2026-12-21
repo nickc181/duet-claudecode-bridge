@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  runner-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover -s mac/tests
+      - run: python3 -m unittest discover -s lite/mac/tests
+
+  worker-tests:
+    runs-on: ubuntu-latest
+    env:
+      BASE: https://localhost:8787
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: worker
+      - run: npm ci
+        working-directory: channel
+      - run: npm run check
+        working-directory: worker
+      - run: npm run test:reads
+        working-directory: worker
+      - name: Write dev-only Worker settings
+        working-directory: worker
+        run: printf 'OWNER_PASSPHRASE=dev-only-passphrase\nBRIDGE_TOKEN=dev-only-bridge-token\nPUBLIC_URL=https://localhost:8787\n' > .dev.vars
+      - name: Worker checks
+        working-directory: worker
+        run: |
+          npm run dev > dev.log 2>&1 &
+          for i in $(seq 1 60); do curl -ks -o /dev/null "$BASE/" && break; sleep 1; done
+          npm test
+      - name: Channel checks (fresh store)
+        working-directory: worker
+        run: |
+          pkill -f wrangler || true
+          sleep 2
+          npm run dev > dev2.log 2>&1 &
+          for i in $(seq 1 60); do curl -ks -o /dev/null "$BASE/" && break; sleep 1; done
+          node test/channel.mjs
+      - name: Stop hook checks
+        working-directory: worker
+        run: node test/stop-hook.mjs
+
+  lite-worker-tests:
+    runs-on: ubuntu-latest
+    env:
+      BASE: https://localhost:8797
+      BRIDGE_URL: https://localhost:8797
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: lite/worker
+      - run: npm run check
+        working-directory: lite/worker
+      - run: npm run test:reads
+        working-directory: lite/worker
+      - name: Write dev-only Worker settings
+        working-directory: lite/worker
+        run: printf 'OWNER_PASSPHRASE=dev-only-passphrase\nBRIDGE_TOKEN=dev-only-bridge-token\nPUBLIC_URL=https://localhost:8797\nPHONE_TOKEN=dev-only-phone-token\n' > .dev.vars
+      - name: Lite Worker checks
+        working-directory: lite/worker
+        run: |
+          npm run dev > dev.log 2>&1 &
+          for i in $(seq 1 60); do curl -ks -o /dev/null "$BASE/" && break; sleep 1; done
+          npm test

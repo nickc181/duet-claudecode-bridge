@@ -59,7 +59,7 @@ Work mode is off everywhere until you turn it on, on both sides:
 - **Special cases:** `[workspace_work_overrides.<name>]`. The `trusted` and `sandboxed` blocks in the same file show how to loosen or tighten one workspace.
 - **Relayed approvals:** `relayed_approval = true` in a profile. Approvals are logged to `~/Library/Logs/duet-bridge/relayed-approvals.jsonl`, or to `DUET_BRIDGE_APPROVALS_LOG` if you set it.
 
-Optional keys: `auto_worktree_repos`, `lanes_dir` (default `~/duet-worktrees`), `repo_work_max`, `max_work_parallel`, `work_min_free_pct`, `timezone` (an IANA name for continue mode, default UTC), and `[mcp_servers.*]` (the only MCP servers a read-mode session loads). Environment overrides: `DUET_BRIDGE_CONFIG`, `DUET_BRIDGE_URL`, `DUET_BRIDGE_TOKEN_FILE`, `DUET_BRIDGE_TZ` and `DUET_BRIDGE_BACKUP_DIR`.
+Optional keys: `auto_worktree_repos`, `lanes_dir` (default `~/duet-worktrees`), `repo_work_max`, `max_work_parallel`, `work_min_free_pct`, `timezone` (an IANA name for continue mode, default UTC), and `[mcp_servers.*]` (the only MCP servers a read-mode session loads). Kill switches (upstream): `allow_work_mode = false` refuses every work turn, `allow_open_on_mac = false` never opens a terminal window. Environment overrides: `DUET_BRIDGE_TOKEN` (the token itself, e.g. from a secret-manager wrapper; removed from child processes), `DUET_BRIDGE_CONFIG`, `DUET_BRIDGE_URL`, `DUET_BRIDGE_TOKEN_FILE`, `DUET_BRIDGE_TZ` and `DUET_BRIDGE_BACKUP_DIR`.
 
 ## 3. Connect claude.ai
 

@@ -1,6 +1,6 @@
 {
   "name": "duet-channel",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Claude Code channel: a live line from one Code window to Claude Duet through Duet Bridge",
   "type": "module",
   "private": true,

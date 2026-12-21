@@ -2,7 +2,12 @@
 
 ## Changes since forking
 
-Forked from calebgrimes/claude-duet-bridge at upstream commit 77af5af.
+Forked from calebgrimes/claude-duet-bridge at upstream commit 77af5af. Upstream is merged in through 78591ad
+(Duet Bridge Lite, release 2.1.0, CI, the code of conduct, token from `DUET_BRIDGE_TOKEN`, the `allow_work_mode` /
+`allow_open_on_mac` switches, stricter session rules, and upstream's message indexes and stored prune time).
+
+Superseded by upstream: the fork's own read-index and prune-timer fixes were never merged here, because upstream's
+versions (`messages_to_code` / `messages_to_duet` indexes, prune time kept in `meta`) cover the same problems.
 
 ### Fixes
 

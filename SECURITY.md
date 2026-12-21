@@ -4,6 +4,10 @@
 
 Please report security issues privately, not in public issues. Use the repository host's private vulnerability reporting (for example GitHub's "Report a vulnerability"), or contact the maintainers listed there. Include steps to reproduce and the affected component (Worker, runner, channel).
 
+## Supported versions
+
+Only the latest `main` gets security fixes. Upstream's SECURITY.md was GitHub's unfilled template (placeholder version table), so its content is not carried over; this file replaces it.
+
 ## Scope
 
 The parts that matter most:

@@ -45,6 +45,7 @@ Your Mac only makes outbound calls. Nothing on the internet can call it.
 | `channel/` | The Claude Code channel for live windows, and its Stop hook. |
 | `windows/` | Windows launchers and config template (the runner itself is shared). |
 | `scripts/` | `check-no-personal-data.sh`, an optional pre-commit guard. |
+| `lite/` | Duet Bridge Lite (from upstream): a read-only Worker and Mac runner. No edits, no shell, no work mode. See [`lite/README.md`](lite/README.md). |
 
 ## Tests
 
@@ -54,7 +55,15 @@ cd worker && node --test test/readers.test.mjs       # mailbox read state (Node 
 node test/stop-hook.mjs                              # Stop hook (no Worker needed)
 ```
 
-The Worker end-to-end tests need `npm install` and a local `wrangler dev`. See [docs/SETUP.md](docs/SETUP.md#tests).
+`python3 -m unittest discover -s mac/tests` (and `-s lite/mac/tests`) runs the same runner tests without pytest. CI (`.github/workflows/`) runs them on macOS, Linux and Windows, plus the Worker checks, on each pull request.
+
+The Worker end-to-end tests, `npm run check` and `npm run test:reads` (each poll query must use an index) need `npm install` and, for e2e, a local `wrangler dev`. See [docs/SETUP.md](docs/SETUP.md#tests).
+
+## Stricter setups
+
+- `allow_work_mode = false` (refuse every work turn) and `allow_open_on_mac = false` (never open a terminal window) at the top of `mac/config.toml`: kill switches that apply on top of the per-workspace rules. Recommended when Duet reads email.
+- `DUET_BRIDGE_TOKEN`: the runner reads its bearer token from this variable when set (else the token file), so it can come from a secret manager wrapper such as `op run`. The runner removes it from its own environment before it starts any child process.
+- Want read-only only? Use Duet Bridge Lite in `lite/`.
 
 ## License
 

@@ -30,3 +30,9 @@ venv/
 .pytest_cache/
 mac/launchd/*.plist
 mac/duet-mcp-readonly.json.*
+
+# Duet Bridge Lite (upstream)
+lite/mac/config.toml
+lite/mac/duet-bridge-lite.OFF
+lite/mac/duet-lite-bg-sessions.json
+lite/mac/duet-lite-mcp-readonly.json
