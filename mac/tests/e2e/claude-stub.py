@@ -107,6 +107,9 @@ def main() -> int:
                 else:
                     save({**r, "pid": None, "status": "idle", "state": "done"})
         return 0
+    if a[:1] == ["--help"]:
+        print("  --system-prompt-snapshot <on|off>")
+        return 0
     if a[:1] == ["logs"]:
         return 0
     print(f"claude-stub: unsupported {a}", file=sys.stderr)

@@ -194,6 +194,22 @@ def ledger_drop(bridge_id: str) -> None:
             _ledger_write(m)
 
 
+SNAPSHOT = "--system-prompt-snapshot"
+SNAPSHOT_OK = [True]    # set at start (cmd_serve) and looked at again before a turn is refused, so an update needs no restart
+NO_SNAPSHOT = (f"The Claude Code on this Mac has no {SNAPSHOT} option, so this work session cannot take a follow-up turn that "
+               "changes its approvals. The turn was not run. Update Claude Code on the Mac (`claude update`), then send the "
+               "message again, with a new approval if it had one.")
+
+
+def snapshot_supported() -> bool:
+    """Whether the installed Claude Code has the option. If it cannot be asked, yes: the launch then says what is wrong."""
+    try:
+        r = subprocess.run([CLAUDE, "--help"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return r.returncode != 0 or SNAPSHOT in r.stdout
+
+
 def launch_bg(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Path,
               label: str, approvals: str | None = None) -> tuple[int, str | None, int, str]:
     """Start one turn as a background session. Returns (rc, sid, transcript offset, what claude said); sid None on failure.
@@ -207,12 +223,18 @@ def launch_bg(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Pat
         a = find_agent(sid)
         if a and a.get("status") == "busy":
             return 1, None, 0, "This session is busy on the Mac right now (the user may be working in it). Try again later."
+        refresh = approvals is not None and (a is None or bg_approvals().get(claude_id, {}).get("key") != approvals)
+        if refresh and not SNAPSHOT_OK[0]:
+            SNAPSHOT_OK[0] = snapshot_supported()
+            if not SNAPSHOT_OK[0]:
+                log(f"{label} refused: Claude Code has no {SNAPSHOT} option")
+                return 1, None, 0, NO_SNAPSHOT
         stop_bg(a)  # a running session would answer --resume with a copy
         cmd += ["--resume", sid]
-        if approvals is not None and (a is None or bg_approvals().get(claude_id, {}).get("key") != approvals):
+        if refresh:
             # Claude Code answers with a copy (followed below) and, unless the snapshot is off, would send the first
             # turn's recorded system prompt instead of this one.
-            cmd += ["--name", name, "--system-prompt-snapshot", "off", *with_mcp(flags)]
+            cmd += ["--name", name, SNAPSHOT, "off", *with_mcp(flags)]
         elif a is None:
             # A conversation from before background sessions takes the flags once. After that it keeps its own,
             # and any flag on --resume makes a copy instead.
@@ -643,6 +665,10 @@ def cmd_serve(_args) -> int:
     pool = ThreadPoolExecutor(max_workers=width)
     log(f"serve: started at {git_sha()} (up to {width} at a time, {wmax} of them work turns, every {pause:g}s; "
         f"timeouts read {CFG.get('timeout_secs', 1800)}s, work {CFG.get('work_timeout_secs', 3600)}s)")
+    SNAPSHOT_OK[0] = snapshot_supported()
+    if not SNAPSHOT_OK[0]:
+        log(f"serve: ERROR: this Claude Code has no {SNAPSHOT} option. Work follow-up turns that change a session's approvals "
+            "will be refused until it is updated (`claude update`).")
     _last_tick[0] = time.time()
     threading.Thread(target=watchdog, daemon=True).start()
     running = reconcile(pool)  # {future: (kind, id)}; kind is work, read or job

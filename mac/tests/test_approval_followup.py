@@ -217,6 +217,56 @@ class FollowUp(Base):
         self.assertEqual(len(self.claude.rows), 1)
         self.assertFalse(db.BG_APPROVALS.exists())
 
+    def without_the_option(self, help_text="  --resume"):
+        real = self.claude.run
+
+        def run(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 0, help_text, "") if cmd[1:] == ["--help"] else real(cmd, **kw)
+        return mock.patch.object(db.subprocess, "run", side_effect=run)
+
+    def test_the_option_is_found_in_the_help(self):
+        for rc, text, want in ((0, "  --system-prompt-snapshot <on|off>  Record", True), (0, "  --resume", False), (1, "", True)):
+            with mock.patch.object(db.subprocess, "run", return_value=subprocess.CompletedProcess([], rc, text, "")):
+                self.assertEqual(db.snapshot_supported(), want)
+        for e in (FileNotFoundError(), subprocess.TimeoutExpired("claude", 30)):
+            with mock.patch.object(db.subprocess, "run", side_effect=e):
+                self.assertTrue(db.snapshot_supported())
+
+    def test_serve_checks_at_start_and_logs_one_clear_error(self):
+        class Stop(Exception):
+            pass
+        for ok, n in ((False, 1), (True, 0)):
+            with mock.patch.object(db, "URL", "http://localhost"), mock.patch.object(db, "hold_runner_lock", return_value=True), \
+                    mock.patch.object(db, "snapshot_supported", return_value=ok), mock.patch.object(db, "SNAPSHOT_OK", [True]) as state, \
+                    mock.patch.object(db.threading, "Thread"), mock.patch.object(db, "reconcile", side_effect=Stop), \
+                    mock.patch.object(db, "log") as log, self.assertRaises(Stop):
+                db.cmd_serve(None)
+            self.assertEqual(state, [ok])
+            self.assertEqual(sum("ERROR" in c.args[0] and "--system-prompt-snapshot" in c.args[0] for c in log.call_args_list), n)
+
+    def test_without_the_option_a_follow_up_that_needs_it_is_refused(self):
+        s = {**session("example"), "claude_id": "c1", "turns": 1}
+        with mock.patch.object(db, "SNAPSHOT_OK", [False]), mock.patch.dict(db.CFG, cfg("both"), clear=True):
+            with self.without_the_option():
+                self.go(self.plain(), n=0)
+                self.go(self.plain())                               # no approval before or now: nothing to change
+                ok, reply, _ = db.run_turn(s, [self.signed()])
+                self.assertFalse(ok)
+                self.assertIn("has no --system-prompt-snapshot option", reply)
+                self.assertEqual(len(self.claude.turns), 2, "nothing was launched")
+                self.assertEqual({r["pid"] for r in self.claude.rows.values()}, {4242}, "the session was not stopped")
+                self.go(self.plain())                               # and the session still works
+            with self.without_the_option("  --system-prompt-snapshot <on|off>"):       # updated, no restart
+                self.assertCounts(self.go(self.plain(body=TEXT)))
+
+    def test_without_the_option_a_first_turn_approval_does_not_carry_over(self):
+        s = {**session("example"), "claude_id": "c1", "turns": 1}
+        with mock.patch.object(db, "SNAPSHOT_OK", [False]), mock.patch.dict(db.CFG, cfg("both"), clear=True), \
+                self.without_the_option():
+            self.assertCounts(self.go(self.signed(), n=0))
+            self.assertFalse(db.run_turn(s, [self.plain()])[0])
+            self.assertEqual(len(self.claude.turns), 1)
+
     def test_replaced_sessions_close_with_the_live_one(self):
         self.go(self.plain(), n=0)
         self.go(self.signed())
