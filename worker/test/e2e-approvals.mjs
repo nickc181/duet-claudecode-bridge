@@ -177,13 +177,15 @@ if (!ON) {
   const ws = new WebSocket(`${BASE.replace(/^http/, "ws")}/bridge/ws?session=${lid}`, { headers: { Authorization: `Bearer ${TOKEN}` } });
   await new Promise((resolve) => { ws.onopen = resolve; ws.onerror = resolve; });
   ws.onmessage = (ev) => { const f = JSON.parse(String(ev.data)); frames.push(f); ws.send(JSON.stringify({ type: "ack", id: f.id })); };
-  await tool("send_message", { session_id: lid, text: "plain to window" });
+  const pw = await tool("send_message", { session_id: lid, text: "plain to window" });
   const lw = await tool("send_message", { session_id: lid, text: "signed to window", approval: APPROVAL });
-  for (let i = 0; i < 60 && frames.length < 2; i++) await new Promise((r) => setTimeout(r, 50));
-  const [f1, f2] = frames;
+  // By id: a frame can come twice (it is sent again until its ack is in), and other frames can come between.
+  const frame = (sent) => frames.find((f) => f.id === sent.data?.sent);
+  for (let i = 0; i < 200 && !(frame(pw) && frame(lw)); i++) await new Promise((r) => setTimeout(r, 50));
+  const f1 = frame(pw), f2 = frame(lw);
   check("a live window's plain frame keeps its old fields", JSON.stringify(Object.keys(f1 ?? {})) === '["type","id","body","created_at"]', JSON.stringify(f1));
   check("a live window's signed frame carries approval_token and approval_quote",
-    f2?.id === lw.data?.sent && f2?.approval_quote === QUOTE && await verifies(f2?.approval_token ?? "x.x")
+    f2?.approval_quote === QUOTE && await verifies(f2?.approval_token ?? "x.x")
       && decode(f2.approval_token).sid === lid, JSON.stringify(f2));
   ws.close(1000, "window closed");
 
