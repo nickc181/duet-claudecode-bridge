@@ -207,7 +207,7 @@ class Turns(Base):
         return {"id": ctx["mid"], "body": body, "approval_token": case["token"],
                 **({"approval_quote": ctx["quote"]} if quote else {})}
 
-    TEXT = 'OWNER-APPROVAL\nsource: msg_0123456789\naction: push feat/y\nquote: "yes push feat/y"'
+    TEXT = 'OWNER-APPROVAL\nsource: cmsg_0123456789\naction: push feat/y\nquote: "yes push feat/y"'
 
     def test_mode_text_is_today_exactly(self):
         c = cfg(mode=None)          # no mode = text
@@ -232,9 +232,9 @@ class Turns(Base):
     def test_mode_signed_ignores_text_blocks(self):
         text, scope = self.turn(cfg("signed"), "example", [self.msg(CASES["ok_scope"], body=self.TEXT)])
         self.assertIn(sa.RULE_SIGNED, text)
-        self.assertIn('- signed approval msg_0123456789abcdefXYZ: action: push feat/x and open a PR | quote: '
+        self.assertIn('- signed approval cmsg_0123456789abcdefXYZ: action: push feat/x and open a PR | quote: '
                       '"Yes, go ahead: push feat/x and open the PR."', text)
-        self.assertIn("- text block (source msg_0123456789): text approvals disabled", text)
+        self.assertIn("- text block (source cmsg_0123456789): text approvals disabled", text)
         self.assertNotIn("- text approval", text)
         self.assertEqual(scope, ["Bash(gh release create v1.0.0)", "Edit(/tmp/approved-file.txt)"])
         text_lines = [x for x in self.lines() if "kind" not in x]
@@ -248,12 +248,12 @@ class Turns(Base):
     def test_mode_both_marks_each_kind(self):
         text, _ = self.turn(cfg("both"), "example", [self.msg(CASES["ok"], body=self.TEXT)])
         self.assertIn(sa.RULE_BOTH, text)
-        self.assertIn("- signed approval msg_0123456789abcdefXYZ:", text)
-        self.assertIn('- text approval msg_0123456789: action: push feat/y | quote: "yes push feat/y"', text)
+        self.assertIn("- signed approval cmsg_0123456789abcdefXYZ:", text)
+        self.assertIn('- text approval cmsg_0123456789: action: push feat/y | quote: "yes push feat/y"', text)
 
     def test_reject_is_listed_and_logged(self):
         text, scope = self.turn(cfg("signed"), "sandboxed", [self.msg(CASES["scope_denied"])])
-        self.assertIn("- signed approval (source msg_0123456789abcdefXYZ): scope denied", text)
+        self.assertIn("- signed approval (source cmsg_0123456789abcdefXYZ): scope denied", text)
         self.assertEqual(scope, [])
         (line,) = self.lines()
         self.assertEqual((line["kind"], line["status"], line["reason"]), ("signed", "rejected", "scope denied"))

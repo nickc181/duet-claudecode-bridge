@@ -35,7 +35,7 @@ const SBX = { ws: "sandboxed", sid: "ses-test-sandboxed", mid: "msg-test-2", quo
 
 function payload(ctx, over = {}) {
   return {
-    v: 1, kid: KID, ws: ctx.ws, sid: ctx.sid, mid: ctx.mid, src: "msg_0123456789abcdefXYZ",
+    v: 1, kid: KID, ws: ctx.ws, sid: ctx.sid, mid: ctx.mid, src: "cmsg_0123456789abcdefXYZ",
     ch: ctx.ws === "sandboxed" ? "team-approvals" : null, act: "push feat/x and open a PR",
     qh: sha256hex(ctx.quote), scope: [], iat: NOW - 10, exp: NOW - 10 + 1800, nonce: nonce(), ...over,
   };
@@ -74,7 +74,8 @@ await add("channel_null_where_required", SBX, "channel not allowed", { ch: null 
 await add("scope_wildcard", EX, "scope wildcard", { scope: ["Bash(git push origin *)"] });
 await add("scope_denied", SBX, "scope denied", { scope: ["Bash(make migrate-dev)", "Bash(npx wrangler deploy)"] });
 await add("scope_denied_default", EX, "scope denied", { scope: ["Bash(git push origin main)"] });
-await add("format_src", EX, "format", { src: "msg_short" });
+await add("format_src", EX, "format", { src: "cmsg_short" });
+await add("format_src_prefix", EX, "format", { src: "msg_0123456789abcdefXYZ" });
 await add("format_scope_count", EX, "format", { scope: Array.from({ length: 11 }, (_, i) => `Bash(echo ${i})`) });
 await add("format_scope_bare_tool", EX, "format", { scope: ["Bash"] });
 await add("format_act_long", EX, "format", { act: "x".repeat(501) });

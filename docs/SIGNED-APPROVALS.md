@@ -79,7 +79,7 @@ turn. The fixtures in `mac/tests/fixtures/` are signed with throwaway keys whose
 ```
 token   = b64url(payload) + "." + b64url(signature)          (base64url, no padding)
 sig     = Ed25519 over the ASCII bytes "duet-approval-v1." + b64url(payload)
-payload = JSON with exactly: v (1), kid, ws, sid, mid, src (a message id such as msg_01ABCDEF2345), ch (string or null),
+payload = JSON with exactly: v (1), kid, ws, sid, mid, src (Duet's id of the chat message, cmsg_ and 10-80 letters or digits), ch (string or null),
           act (<= 500 chars), qh (hex SHA-256 of the quote), scope (0-10 exact rules), iat, exp (exp - iat <= 1800),
           nonce (16 random bytes)
 ```

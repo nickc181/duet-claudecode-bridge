@@ -12,7 +12,7 @@
 
 export const SIG_PREFIX = "duet-approval-v1.";
 export const TTL_S = 1800;
-const SRC_RE = /^[A-Za-z]{1,20}_[A-Za-z0-9]{10,80}$/;  // a message id, e.g. msg_01ABCDEF2345
+const SRC_RE = /^cmsg_[A-Za-z0-9]{10,80}$/;  // Duet's id of a chat message
 const MAX_ACT = 500;
 const MAX_QUOTE = 4000;
 const MAX_SCOPE = 10;
@@ -59,7 +59,7 @@ export function parseApproval(raw: unknown): ApprovalInput {
   const extra = Object.keys(a).filter((k) => !KEYS.includes(k));
   if (extra.length) throw new ApprovalError(`approval has unknown field(s): ${extra.join(", ")}.`);
   if (typeof a.source_message_id !== "string" || !SRC_RE.test(a.source_message_id)) {
-    throw new ApprovalError("approval.source_message_id must be a message id: 1 to 20 letters, an underscore, then 10 to 80 letters or digits.");
+    throw new ApprovalError("approval.source_message_id must be a Duet chat message id: cmsg_, then 10 to 80 letters or digits.");
   }
   const action = text(a.action, "action", MAX_ACT);
   const quote = text(a.quote, "quote", MAX_QUOTE);

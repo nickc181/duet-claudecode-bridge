@@ -199,7 +199,7 @@ class Wrapper(unittest.TestCase):
 
 
 CH_BLOCK = '''OWNER-APPROVAL
-source: msg_01ABCxyz
+source: cmsg_01ABCxyz23
 action: push duet/roadmap-guard and open the PR
 quote: "Yes, push it and open the PR"
 channel: team-approvals'''
@@ -226,7 +226,7 @@ class Channel(unittest.TestCase):
     def test_parse_reads_the_channel_in_any_field_order(self):
         [b] = bridge_approval.parse(CH_BLOCK)
         self.assertEqual((b["channel"], b["ok"]), ("team-approvals", True))
-        body = "OWNER-APPROVAL\nchannel: team-approvals\nquote: \"go\"\naction: merge PR 7\nsource: msg_2"
+        body = "OWNER-APPROVAL\nchannel: team-approvals\nquote: \"go\"\naction: merge PR 7\nsource: cmsg_0123456789"
         [b] = bridge_approval.parse(body)
         self.assertEqual((b["channel"], b["action"], b["ok"]), ("team-approvals", "merge PR 7", True))
         [b] = bridge_approval.parse(NO_CH)
@@ -251,8 +251,8 @@ class Channel(unittest.TestCase):
         self.assertTrue(all("channel must be one of" in x["reason"] for x in self.lines()))
 
     def test_malformed_reason_wins_over_channel(self):
-        text = self.rules(CH_BLOCK.replace("msg_01ABCxyz", "nope"))
-        self.assertIn("source must be a message id", text)
+        text = self.rules(CH_BLOCK.replace("cmsg_01ABCxyz23", "nope"))
+        self.assertIn("source must be a Duet chat message id", text)
 
     def test_other_workspaces_need_no_channel(self):
         for w in ("docs", "trusted", "newproj"):

@@ -1,7 +1,7 @@
 """Relayed approval: Duet may forward the owner's approval to a work turn as a block
 
     OWNER-APPROVAL
-    source: <message id, e.g. msg_01ABC>
+    source: <Duet's id of the owner's chat message: cmsg_...>
     action: <one line, what is approved>
     quote: "<the owner's exact words>"
     channel: <Duet channel the approval came from>   (optional; required where the profile sets relayed_approval_channels)
@@ -20,10 +20,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 APPROVALS_LOG = Path(os.environ.get("DUET_BRIDGE_APPROVALS_LOG", "~/Library/Logs/duet-bridge/relayed-approvals.jsonl")).expanduser()
-HEADER = re.compile(r"^[ \t>]*OWNER-APPROVAL[ \t]*$", re.M)
+HEADER = re.compile(r"^[ \t]*OWNER-APPROVAL[ \t]*$")
+# A look-alike header (other case or separator, markdown, quoted with ">") starts a block that is logged and rejected.
+# A quoted block is text from somewhere else, not Duet's own words.
+VARIANT = re.compile(r"^[\s>*_`#~+-]*OWNER[\s_\u2010-\u2015\u2212-]*APPROVAL[\s*_`~:.]*$", re.I)
 FIELD = re.compile(r"^[ \t>]*(source|action|quote|channel)[ \t]*:[ \t]*(.*?)[ \t]*$", re.I)
-# A message id: letters, one underscore, then letters or digits (e.g. msg_01ABC). Nothing else, so it is safe to log.
-SOURCE = re.compile(r"^[A-Za-z]+_[A-Za-z0-9]+$")
+# Duet's id of a chat message, as in bridge_signed_approval.SRC. Only letters and digits after cmsg_, so it is safe to log.
+# The bridge's own ids (msg-...) and other tools' ids are not the owner's messages.
+SOURCE = re.compile(r"^cmsg_[A-Za-z0-9]{10,80}$")
 QUOTES = {('"', '"'), ("“", "”"), ("'", "'")}
 # Never log secrets: anything that looks like a token is masked before it reaches the log or the prompt.
 SECRET = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[abprs]-[A-Za-z0-9-]{8,}"
@@ -50,7 +54,8 @@ def clean(value: str, field: str) -> str:
 def parse(body: str) -> list[dict]:
     """Every OWNER-APPROVAL block in one message: {source, action, quote, channel, ok, reason}."""
     lines = body.splitlines()
-    starts = [i for i, line in enumerate(lines) if HEADER.match(line)]
+    starts = [i for i, line in enumerate(lines) if HEADER.match(line)
+              or (VARIANT.match(line) and i + 1 < len(lines) and FIELD.match(lines[i + 1]))]
     blocks = []
     for i in starts:
         fields = {}
@@ -64,10 +69,11 @@ def parse(body: str) -> list[dict]:
             quote = quote[1:-1].strip()
         b = {"source": fields.get("source", ""), "action": fields.get("action", ""), "quote": quote,
              "channel": fields.get("channel", "")}
-        reason = ("source must be a message id: letters, an underscore, then letters or digits" if not SOURCE.match(b["source"])
+        reason = ("header must be OWNER-APPROVAL alone on its line, not quoted" if not HEADER.match(lines[i])
+                  else "source must be a Duet chat message id: cmsg_, then 10 to 80 letters or digits" if not SOURCE.match(b["source"])
                   else "action is empty" if not b["action"]
                   else "quote is empty" if not b["quote"] else "")
-        # A valid source is only letters, one underscore and letters/digits, so it is kept as is; everything else is masked.
+        # A valid source is only cmsg_ and letters/digits, so it is kept as is; everything else is masked.
         blocks.append({**{k: v if k == "source" and not reason else clean(v, k) for k, v in b.items()},
                        "ok": not reason, "reason": reason})
     return blocks

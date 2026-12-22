@@ -10,6 +10,13 @@
   names stay `duet-bridge` for compatibility with existing installs: the Worker name, token files, logs, the
   `DUET_BRIDGE_*` variables, `duet-code` and the launchd label.
 
+### Fixes
+
+- Relayed and signed approvals accept only a Duet chat message id (`cmsg_...`) as the source; any `letters_...` id was
+  accepted before. Update the Worker and the runner together.
+- An `OWNER-APPROVAL` block that is quoted (`>`) no longer counts. Quoted and look-alike headers (other case or
+  separator, markdown) are logged as rejected.
+
 ### Additions
 
 - Policy as code (optional): `mac/policy.toml` holds every rule that decides what a session may do and compiles into

@@ -64,7 +64,7 @@ const waiting = async (sid) => (await tool("list_sessions")).data.find((s) => s.
 const OLD_SHAPE = ["id", "session_id", "dir", "body", "created_at", "taken_at", "read_at"];
 const QUOTE = "Yes — push feat/x and open the PR. 👍\n";
 const APPROVAL = {
-  source_message_id: "msg_E2eTest0123456789", action: "push branch feat/x and open a PR",
+  source_message_id: "cmsg_E2eTest0123456789", action: "push branch feat/x and open a PR",
   quote: QUOTE, scope: ["Bash(git push -u origin feat/x)", "Bash(gh pr create)"], channel: "#General",
 };
 const decode = (t) => JSON.parse(Buffer.from(t.split(".")[0], "base64url").toString("utf8"));
@@ -152,7 +152,7 @@ if (!ON) {
   const before = await sessionCount();
   const bad = [
     ["a '*' in scope", { ...APPROVAL, scope: ["Bash(git push *)"] }, /'\*'/],
-    ["a bad source_message_id", { ...APPROVAL, source_message_id: "msg_1" }, /source_message_id/],
+    ["a bad source_message_id", { ...APPROVAL, source_message_id: "msg_0123456789" }, /source_message_id/],
     ["a missing quote", { ...APPROVAL, quote: undefined }, /quote/],
     ["a quote over 4000 characters", { ...APPROVAL, quote: "x".repeat(4001) }, /quote is longer/],
     ["an action over 500 characters", { ...APPROVAL, action: "x".repeat(501) }, /action is longer/],

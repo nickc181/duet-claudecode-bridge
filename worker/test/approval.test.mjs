@@ -8,7 +8,7 @@ import {
 } from "../src/approval.ts";
 import { tools } from "../src/catalog.ts";
 
-const SRC = "msg_AbCdEf0123";
+const SRC = "cmsg_AbCdEf0123";
 const ok = (extra = {}) => ({ source_message_id: SRC, action: "push feat/x", quote: "yes, push it", ...extra });
 const refused = (raw, re) => assert.throws(() => parseApproval(raw), (e) => e instanceof ApprovalError && re.test(e.message));
 
@@ -41,16 +41,15 @@ test("approval must be an object with only known fields", () => {
   refused(ok({ ttl: 60 }), /unknown field\(s\): ttl/);
 });
 
-test("source_message_id must match ^[A-Za-z]{1,20}_[A-Za-z0-9]{10,80}$", () => {
+test("source_message_id must match ^cmsg_[A-Za-z0-9]{10,80}$", () => {
   const { source_message_id, ...rest } = ok();
   refused(rest, /source_message_id/);
-  for (const bad of ["AbCdEf0123", "_AbCdEf0123", "a".repeat(21) + "_AbCdEf0123", "msg_short", "msg_" + "a".repeat(81),
-    "msg_AbCdEf-0123", " msg_AbCdEf0123", "msg-AbCdEf0123", 12]) {
+  for (const bad of ["AbCdEf0123", "_AbCdEf0123", "a".repeat(21) + "_AbCdEf0123", "msg_AbCdEf0123", "pmsg_AbCdEf0123", "xcmsg_AbCdEf0123", "cmsg_short", "cmsg_" + "a".repeat(81),
+    "cmsg_AbCdEf-0123", " cmsg_AbCdEf0123", "cmsg-AbCdEf0123", 12]) {
     refused(ok({ source_message_id: bad }), /source_message_id/);
   }
-  parseApproval(ok({ source_message_id: "msg_" + "a".repeat(10) }));
-  parseApproval(ok({ source_message_id: "msg_" + "Z".repeat(80) }));
-  parseApproval(ok({ source_message_id: "a".repeat(20) + "_AbCdEf0123" }));
+  parseApproval(ok({ source_message_id: "cmsg_" + "a".repeat(10) }));
+  parseApproval(ok({ source_message_id: "cmsg_" + "Z".repeat(80) }));
 });
 
 test("action is required text up to 500 characters", () => {
@@ -222,7 +221,7 @@ test("send_message and start_session take an optional approval object; no other 
     assert.equal(ap.properties.scope.items.maxLength, 300);
     const rule = new RegExp(ap.properties.scope.items.pattern);
     assert.ok(rule.test("Bash(git push -u origin feat/x)") && !rule.test("Bash") && !rule.test("Bash(*)") && !rule.test("Bash()"));
-    assert.equal(ap.properties.source_message_id.pattern, "^[A-Za-z]{1,20}_[A-Za-z0-9]{10,80}$");
+    assert.equal(ap.properties.source_message_id.pattern, "^cmsg_[A-Za-z0-9]{10,80}$");
     assert.match(ap.description, /user's own approval/);
     assert.match(ap.description, /verbatim/);
     assert.match(ap.description, /refused/);

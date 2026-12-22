@@ -8,7 +8,7 @@ be one. The Mac holds public keys only (policy: [default.approval] public_keys =
 
   token   = b64url(payload_bytes) + "." + b64url(sig)        (base64url, no padding)
   sig     = Ed25519 over the ASCII bytes "duet-approval-v1." + b64url(payload_bytes)
-  payload = UTF-8 JSON object with exactly: v (1), kid, ws, sid, mid, src (^[A-Za-z]{1,20}_[A-Za-z0-9]{10,80}$, a message id), ch (str|null),
+  payload = UTF-8 JSON object with exactly: v (1), kid, ws, sid, mid, src (^cmsg_[A-Za-z0-9]{10,80}$, Duet's id of a chat message), ch (str|null),
             act (<= 500 chars), qh (hex sha256 of the quote), scope (0-10 exact rules, <= 300 chars each), iat, exp
             (ints, exp - iat <= 1800), nonce (b64url of 16 bytes)
 
@@ -36,7 +36,7 @@ TEST_KID = "test-throwaway"
 NONCE_STORE = Path(os.environ.get("DUET_BRIDGE_NONCE_STORE")
                    or "~/Library/Application Support/duet-bridge/approvals/approval-nonces.jsonl").expanduser()
 KEYS = {"v", "kid", "ws", "sid", "mid", "src", "ch", "act", "qh", "scope", "iat", "exp", "nonce"}
-SRC = re.compile(r"^[A-Za-z]{1,20}_[A-Za-z0-9]{10,80}$")  # a message id, e.g. msg_01ABCDEF2345
+SRC = re.compile(r"^cmsg_[A-Za-z0-9]{10,80}$")  # Duet's id of a chat message
 B64U = re.compile(r"^[A-Za-z0-9_-]+$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 # Same shape as the Worker's /^[A-Za-z][A-Za-z0-9_]*\(.+\)$/ (no flags): JavaScript's "." excludes \n, \r, U+2028

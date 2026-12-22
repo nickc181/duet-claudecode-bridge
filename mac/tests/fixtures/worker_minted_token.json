@@ -1,8 +1,8 @@
 {
   "note": "Minted by the Worker's mintApproval (worker/src/approval.ts) with a THROWAWAY key test-throwaway (private half discarded). Token spec v1. Expires 30 min after iat; verify the signature with exp checking off.",
-  "public_key_b64url": "ShGbarHOB8EZfdcEymQLUit9rBlEyBFCKb8rlidYEqM",
+  "public_key_b64url": "NNTQu3-6uEkY2QxoiSXgtPjzv7F964bfFnlQTHkSFOc",
   "kid": "test-throwaway",
-  "token": "eyJ2IjoxLCJraWQiOiJ0ZXN0LXRocm93YXdheSIsIndzIjoidHJ1c3RlZCIsInNpZCI6InNlcy1taW50LTAwMDEiLCJtaWQiOiJtc2ctbWludC0wMDAxIiwic3JjIjoibXNnX0UyZVRlc3QwMTIzNDU2Nzg5IiwiY2giOiJnZW5lcmFsIiwiYWN0IjoicHVzaCBicmFuY2ggZmVhdC94IGFuZCBvcGVuIGEgUFIiLCJxaCI6Ijk4MzhjYjJhNzJjNWZkNGU1YjMxOTFjN2YzOGExMmU0MTNlM2QyNzYxNGE4YmE0NWYwZDgxMGJkNDZhNDZkNjkiLCJzY29wZSI6WyJCYXNoKGdpdCBwdXNoIC11IG9yaWdpbiBmZWF0L3gpIiwiQmFzaChnaCBwciBjcmVhdGUpIl0sImlhdCI6MTc5NzgzMzM4NiwiZXhwIjoxNzk3ODM1MTg2LCJub25jZSI6InlFdFJZX0dMc3hxSlhKUk5oUWRrd0EifQ.TCa46sInJ_3UNINxLQl10R1m4MIEXDHn_C3SXZyjSEWV2G979XgCPTcn3uBdGmuxn_w5MymRTqEDlnFZXr4BBg",
+  "token": "eyJ2IjoxLCJraWQiOiJ0ZXN0LXRocm93YXdheSIsIndzIjoidHJ1c3RlZCIsInNpZCI6InNlcy1taW50LTAwMDEiLCJtaWQiOiJtc2ctbWludC0wMDAxIiwic3JjIjoiY21zZ19FMmVUZXN0MDEyMzQ1Njc4OSIsImNoIjoiZ2VuZXJhbCIsImFjdCI6InB1c2ggYnJhbmNoIGZlYXQveCBhbmQgb3BlbiBhIFBSIiwicWgiOiI5ODM4Y2IyYTcyYzVmZDRlNWIzMTkxYzdmMzhhMTJlNDEzZTNkMjc2MTRhOGJhNDVmMGQ4MTBiZDQ2YTQ2ZDY5Iiwic2NvcGUiOlsiQmFzaChnaXQgcHVzaCAtdSBvcmlnaW4gZmVhdC94KSIsIkJhc2goZ2ggcHIgY3JlYXRlKSJdLCJpYXQiOjE3OTc4MzMzODYsImV4cCI6MTc5NzgzNTE4Niwibm9uY2UiOiJoTXdBQm1ka3IwY2VVaHFYNkdmY1dRIn0.PPwFIhVRAUThzynkbEYTUF0wJW0YY4zRndgFihVtgsY0kJt5yTAHWIKJR466bXNvnVLMBal0fXwRWs-SQsFeBg",
   "approval_quote": "Yes — push feat/x and open the PR. 👍\n",
   "expected_payload": {
     "v": 1,
@@ -10,7 +10,7 @@
     "ws": "trusted",
     "sid": "ses-mint-0001",
     "mid": "msg-mint-0001",
-    "src": "msg_E2eTest0123456789",
+    "src": "cmsg_E2eTest0123456789",
     "ch": "general",
     "act": "push branch feat/x and open a PR",
     "qh": "9838cb2a72c5fd4e5b3191c7f38a12e413e3d27614a8ba45f0d810bd46a46d69",
@@ -20,7 +20,7 @@
     ],
     "iat": 1797833386,
     "exp": 1797835186,
-    "nonce": "yEtRY_GLsxqJXJRNhQdkwA"
+    "nonce": "hMwABmdkr0ceUhqX6GfcWQ"
   },
   "message": {
     "id": "msg-mint-0001",

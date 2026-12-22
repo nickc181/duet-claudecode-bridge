@@ -29,7 +29,7 @@ const APPROVAL = {
   description:
     "Optional. Carries the user's own approval for one specific action to Claude Code, signed by the bridge. The quote must be the user's verbatim words; the call is refused, and nothing is sent, when signing is not set up on the bridge.",
   properties: {
-    source_message_id: { type: "string", pattern: "^[A-Za-z]{1,20}_[A-Za-z0-9]{10,80}$", description: "The id of the user's message that gave the approval." },
+    source_message_id: { type: "string", pattern: "^cmsg_[A-Za-z0-9]{10,80}$", description: "The id (cmsg_...) of the user's own chat message that gave the approval." },
     action: { type: "string", minLength: 1, maxLength: 500, description: "The one action the user approved, in plain words." },
     quote: { type: "string", minLength: 1, maxLength: 4000, description: "The user's approving words, verbatim." },
     scope: {
