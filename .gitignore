@@ -11,11 +11,13 @@ mac/policy-fixtures.toml
 windows/policy.toml
 mac/duet-bridge.OFF
 mac/duet-bg-sessions.json
+mac/duet-bg-approvals.json
 mac/duet-mcp-readonly.json
 mac/OFF
 windows/config.toml
 windows/duet-bridge.OFF
 windows/OFF
+windows/duet-bg-approvals.json
 mac/duet-inflight.json
 mac/duet-inflight.json.tmp
 mac/duet-reports.json

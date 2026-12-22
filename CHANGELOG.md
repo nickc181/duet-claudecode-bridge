@@ -18,6 +18,12 @@
   fence, and no line of the block is quoted (`>`). Quoted, indented, fenced and look-alike blocks, and fields with control
   characters or unusual line breaks, are logged as rejected with the reason. A code fence that is never closed runs to the
   end of the message.
+- An approval counts for the turn whose message carries it, and only that turn. A follow-up turn of a work session was
+  resumed with the first turn's flags and system prompt, so an approval sent later was logged but never reached the
+  session, and a first-turn approval, with its scope rules, stayed active. A turn whose approvals differ from the last
+  launch is now resumed with its own flags. Claude Code answers that with a copy, so such a turn, and the one after it,
+  each get a new row in `claude agents`; replaced rows are removed when the session closes. A session from before this
+  change is refreshed once. Needs a Claude Code with `--system-prompt-snapshot` (checked: 2.1.354).
 - The turn's prompt names only the reason for a rejected text block; what the block says stays in the log.
 
 ### Additions

@@ -20,6 +20,7 @@ Kill switch: create a file named duet-bridge.OFF next to config.toml and nothing
 Live windows: mac/duet-code, or windows/duet-code.ps1. Settings: config.toml beside this script on macOS,
 windows/config.toml on Windows, or the file named in DUET_BRIDGE_CONFIG. The Worker: ../worker/.
 """
+import hashlib
 import sys
 from pathlib import Path
 
@@ -38,7 +39,7 @@ import bridge_lanes  # noqa: E402
 import bridge_recover  # noqa: E402
 import bridge_state  # noqa: E402
 from bridge_common import git_sha, reconcile_action  # noqa: E402,F401
-from bridge_turns import bg_map, conv_id, remember_bg  # noqa: E402,F401
+from bridge_turns import bg_approvals, bg_map, conv_id, forget_approvals, remember_approvals, remember_bg  # noqa: E402,F401
 from bridge_turns import alive, checkout_of, final_text, first_prompt, looks_dead, place, ready_parked  # noqa: E402,F401
 
 
@@ -153,7 +154,13 @@ def close_done_sessions() -> None:
             stop_bg(a)
             subprocess.run([CLAUDE, "rm", a["id"]], capture_output=True, text=True, timeout=60)
             log(f"closed {'ended' if claude_id in ended else 'quiet'} background session {a['id']} ({a.get('name')})")
+        for old in bg_approvals().get(claude_id, {}).get("old", []):  # sessions its approval turns replaced
+            b = rows.get(old)
+            if b and b.get("kind") == "background" and not b.get("pid"):  # one with a pid was woken by someone
+                subprocess.run([CLAUDE, "rm", b["id"]], capture_output=True, text=True, timeout=60)
+                log(f"closed replaced background session {b['id']} ({b.get('name')})")
         if claude_id in ended:
+            forget_approvals(claude_id)
             with _log_lock:
                 m = bg_map()
                 m.pop(claude_id, None)
@@ -188,8 +195,11 @@ def ledger_drop(bridge_id: str) -> None:
 
 
 def launch_bg(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Path,
-              label: str) -> tuple[int, str | None, int, str]:
-    """Start one turn as a background session. Returns (rc, sid, transcript offset, what claude said); sid None on failure."""
+              label: str, approvals: str | None = None) -> tuple[int, str | None, int, str]:
+    """Start one turn as a background session. Returns (rc, sid, transcript offset, what claude said); sid None on failure.
+    approvals (work turns): the turn's approval key, "" when no approval is listed. A session keeps the flags and the
+    system prompt it was launched with, so when the key differs from the last launch's, the turn is resumed with its own
+    flags: that is how a follow-up turn gets its approvals, and how the turn after it loses them."""
     known = claude_id in bg_map()
     sid = conv_id(claude_id) if known or transcript(claude_id) else None
     cmd = [CLAUDE, "--bg"]
@@ -199,7 +209,11 @@ def launch_bg(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Pat
             return 1, None, 0, "This session is busy on the Mac right now (the user may be working in it). Try again later."
         stop_bg(a)  # a running session would answer --resume with a copy
         cmd += ["--resume", sid]
-        if a is None:
+        if approvals is not None and (a is None or bg_approvals().get(claude_id, {}).get("key") != approvals):
+            # Claude Code answers with a copy (followed below) and, unless the snapshot is off, would send the first
+            # turn's recorded system prompt instead of this one.
+            cmd += ["--name", name, "--system-prompt-snapshot", "off", *with_mcp(flags)]
+        elif a is None:
             # A conversation from before background sessions takes the flags once. After that it keeps its own,
             # and any flag on --resume makes a copy instead.
             cmd += ["--name", name, *with_mcp(flags)]
@@ -207,6 +221,8 @@ def launch_bg(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Pat
         cmd += ["--name", name, *with_mcp(flags)]
     path = transcript(sid) if sid else None
     offset = path.stat().st_size if path else 0
+    if approvals is not None:
+        remember_approvals(claude_id, None)  # unknown until the launch is known: a crash here means a refresh, not a carry-over
     r = subprocess.run([*cmd, "--", prompt], capture_output=True, text=True, cwd=cwd, timeout=120)
     said = (r.stdout + r.stderr).strip()
     m = re.search(r"backgrounded · (\w+)", said)
@@ -220,8 +236,12 @@ def launch_bg(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Pat
         if sid:
             log(f"{label} note: Claude Code made a copy {a['id']} of {sid}; following the copy. {said}")
             offset = 0
+            if approvals is not None:
+                remember_approvals(claude_id, None, old=sid)
         sid = a["sessionId"]
         remember_bg(claude_id, sid)
+    if approvals is not None:
+        remember_approvals(claude_id, approvals)
     log(f"{label} running as background session {a['id']} ({sid}). {said.splitlines()[0] if said else ''}")
     return 0, sid, offset, said
 
@@ -258,10 +278,10 @@ def wait_bg(sid: str, offset: int, deadline: float, timeout: int, label: str,
 
 
 def run_bg_turn(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Path, timeout: int,
-                label: str, entry: dict | None = None) -> tuple[int, str, str]:
+                label: str, entry: dict | None = None, approvals: str | None = None) -> tuple[int, str, str]:
     """One turn as a background session, which stays in the agent view, idle, after it answers.
     With entry (bridge session id, claude id, mode) the turn is kept in the in-flight ledger while it runs."""
-    rc, sid, offset, said = launch_bg(claude_id, name, flags, prompt, cwd, label)
+    rc, sid, offset, said = launch_bg(claude_id, name, flags, prompt, cwd, label, approvals)
     if sid is None:
         return rc, "", said
     started = time.time()
@@ -304,6 +324,9 @@ def run_turn(session: dict, messages: list[dict], auto: dict | None = None) -> t
     # scope = rules a verified token allows for this turn only.
     o = work_profile(session["workspace"])
     approvals, scope = bridge_signed_approval.turn(session, messages, o, work) if not auto else ("", [])
+    # The key says whether this turn lists an approval (accepted or rejected); only then does it need its own flags.
+    listed = approvals and approvals != bridge_signed_approval.turn(session, [], o, work)[0]
+    key = (hashlib.sha256(json.dumps([approvals, scope]).encode()).hexdigest() if listed else "") if work else None
     flags = (work_flags(session["workspace"], approvals, scope, bridge_signed_approval.exception(o)) if work
              else read_only_flags(JOB_RULES, session["workspace"]))
     timeout = int(CFG.get("work_timeout_secs" if work else "timeout_secs", 3600 if work else 1800))
@@ -312,7 +335,7 @@ def run_turn(session: dict, messages: list[dict], auto: dict | None = None) -> t
                                {"session_id": session["id"], "claude_id": claude_id, "mode": "work" if work else "read",
                                 "name": session["name"], "repo": session.get("repo"), "checkout": session.get("checkout"),
                                 "session": session, "auto": auto,
-                                "key": session["id"] + ("#auto" if auto else "")})
+                                "key": session["id"] + ("#auto" if auto else "")}, approvals=key)
     ok, reply = judge(rc, out, err, timeout)
     return ok, reply, conversation_exists(claude_id)
 
@@ -438,7 +461,8 @@ def ended_sessions() -> set[str]:
 def turn_place(turn: dict) -> tuple[str, str, bool]:
     """(repo, checkout, named) from the session's first message (bridge_turns.place), without the bridge's own note."""
     s = turn["session"]
-    path = transcript(conv_id(s["claude_id"])) if s.get("claude_id") else None
+    old = bg_approvals().get(s.get("claude_id"), {}).get("old")  # a copy may lack the first message; the original has it
+    path = transcript(old[0] if old else conv_id(s["claude_id"])) if s.get("claude_id") else None
     first = (first_prompt(path) if path else "") or "\n".join(m["body"] for m in turn["messages"])
     return place(first.split(bridge_lanes.NOTE_MARK)[0], str(workspace_dir(s["workspace"]) or s["workspace"]))
 

@@ -80,6 +80,8 @@ except policy.PolicyError as _e:
 # Session turns run as background sessions (claude --bg), so they show in your agent view (`claude agents`).
 # --bg picks its own conversation id, so this file maps the bridge's claude_id to it.
 BG_MAP = STATE_DIR / "duet-bg-sessions.json"
+# What each work conversation was last launched with about approvals, and the sessions its copies replaced (bridge_turns.py).
+BG_APPROVALS = STATE_DIR / "duet-bg-approvals.json"
 # A background session does not inherit the runner's environment, so these also go in --settings "env".
 # Without it, the claude.ai connectors (Gmail and the rest) load in background sessions.
 RUN_ENV = {**CFG.get("job_env", {}), "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}

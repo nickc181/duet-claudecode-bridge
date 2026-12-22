@@ -14,6 +14,8 @@ Get the code first: `git clone https://github.com/nickc181/duet-claudecode-bridg
   `python3 -c "import urllib.request; urllib.request.urlopen('https://cloudflare.com')"` prints nothing when it works.
 - Node.js 20 or later for the Worker tooling. Node 22.18+ or 24 also runs the unit tests without installing anything.
 - A Cloudflare account (the free plan is enough) and a claude.ai plan with Claude Duet and custom connectors.
+- A Claude Code that has the `--system-prompt-snapshot` option (`claude --help` lists it; checked with 2.1.354). Follow-up
+  work turns need it.
 - macOS. Windows 10/11 also works with the scripts in `windows/`. Background sessions there are less tested.
 
 ## 1. Deploy the Worker

@@ -18,7 +18,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from bridge_common import BG_MAP, _log_lock
+from bridge_common import BG_APPROVALS, BG_MAP, _log_lock
 
 IS_WINDOWS = sys.platform == "win32"
 # An absolute or ~ path: starts after whitespace, a quote, a bracket or the line start, ends at whitespace or a quote.
@@ -89,6 +89,31 @@ def remember_bg(claude_id: str, sid: str) -> None:
         m = bg_map()
         m[claude_id] = sid
         BG_MAP.write_text(json.dumps(m, indent=1))
+
+
+def bg_approvals() -> dict:
+    """{claude_id: {"key": approval key of the last launch (None: unknown), "old": [sessions its copies replaced]}}"""
+    try:
+        return json.loads(BG_APPROVALS.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def remember_approvals(claude_id: str, key: str | None, old: str | None = None) -> None:
+    with _log_lock:
+        m = bg_approvals()
+        e = m.setdefault(claude_id, {"key": None, "old": []})
+        e["key"] = key
+        if old:
+            e["old"].append(old)
+        BG_APPROVALS.write_text(json.dumps(m, indent=1))
+
+
+def forget_approvals(claude_id: str) -> None:
+    with _log_lock:
+        m = bg_approvals()
+        if m.pop(claude_id, None) is not None:
+            BG_APPROVALS.write_text(json.dumps(m, indent=1))
 
 
 def first_prompt(path: Path) -> str:
