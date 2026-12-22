@@ -102,30 +102,38 @@ def _like_git_bash(program: str) -> bool:
         return re.search(rb"msys-2\.0\.dll|cygwin1\.dll", data, re.I) is not None
 
 
-def process_cwds() -> dict[int, str]:
-    """{pid: working folder} of every process this user may look into. One that cannot be opened (another user's, or an
-    administrator's) is left out only when held_open is sure to see its working folder. Raises OSError for any other."""
+def _may_hide(pid: int) -> str:
+    """Why process pid, whose working folder cannot be read, might work in a folder without held_open seeing it; '' when
+    it cannot."""
+    try:
+        program = _program(pid)
+        return f"process {pid} may work anywhere ({program})" if program and _like_git_bash(program) else ""
+    except (OSError, ValueError) as e:
+        return f"process {pid} may work anywhere ({e})"
+
+
+def process_cwds() -> tuple[dict[int, str], list[str]]:
+    """{pid: working folder} of every process that shows it, and _may_hide's reason for each other one that has one.
+    Another user's process cannot be opened; a few of Windows' own open but cannot be read."""
     if sizeof(c_void_p) != 8:
         raise OSError("this needs a 64-bit Python")
     k, _ = _dlls()
-    found, code = {}, DWORD()
+    found, unsure, code = {}, [], DWORD()
     for pid in _pids():
         process = k.OpenProcess(0x0400 | 0x0010, False, pid)  # QUERY_INFORMATION | VM_READ
         if not process:
-            program = _program(pid)
-            if program and _like_git_bash(program):
-                raise OSError(f"process {pid} cannot be opened and may work anywhere ({program})")
+            unsure.append(_may_hide(pid))
             continue
         try:
             cwd = _cwd(process)
             if cwd is not None:
                 found[pid] = cwd
-        except (OSError, UnicodeDecodeError) as e:
-            if k.GetExitCodeProcess(process, byref(code)) and code.value == STILL_ACTIVE:
-                raise OSError(f"process {pid} hides its working folder: {e}") from e
+        except (OSError, UnicodeDecodeError):
+            if not k.GetExitCodeProcess(process, byref(code)) or code.value == STILL_ACTIVE:
+                unsure.append(_may_hide(pid))
         finally:
             k.CloseHandle(process)
-    return found
+    return found, [why for why in unsure if why]
 
 
 def _open_error(path: str) -> int:
@@ -175,7 +183,7 @@ def in_use(d: Path) -> str:
     it can be deleted, and other users' processes do not show theirs. One that both would miss makes it unknown."""
     root = _plain(str(d))
     try:
-        cwds = process_cwds()
+        cwds, unsure = process_cwds()
         mine = cwds.get(os.getpid())
         if not mine or _plain(mine) != _plain(os.getcwd()):  # the layout _cwd reads is not promised by Microsoft
             return "unknown: this process's own working folder was not read correctly"
@@ -187,7 +195,10 @@ def in_use(d: Path) -> str:
         if hidden:
             return f"unknown: {', '.join(hidden)} may work anywhere"
         held = held_open(os.path.realpath(d))
-        return f"unknown: {held} is held open" if held else ""
+        if held:
+            return f"unknown: {held} is held open"
+        more = f" and {len(unsure) - 3} more" if len(unsure) > 3 else ""
+        return f"unknown: {'; '.join(unsure[:3])}{more}" if unsure else ""
     except OSError as e:
         return f"unknown: {e}"
 
@@ -248,12 +259,35 @@ def _my_sid() -> str:
     return re.search(r'"(S-1-[0-9-]+)"', out)[1]
 
 
-def only_this_user(path: Path) -> str:
-    """Mode 0600: drop the access path takes over from its folder and give it to this user alone. Returns what went
-    wrong, '' when nothing did."""
+def _replace_access(path: str, sddl: str) -> None:
+    """Make sddl the whole access list of path, with nothing taken over from its folder."""
+    a, k = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32")
+    convert, get = a.ConvertStringSecurityDescriptorToSecurityDescriptorW, a.GetSecurityDescriptorDacl
+    convert.argtypes, convert.restype = (LPCWSTR, DWORD, POINTER(c_void_p), c_void_p), BOOL
+    get.argtypes, get.restype = (c_void_p, POINTER(BOOL), POINTER(c_void_p), POINTER(BOOL)), BOOL
+    a.SetNamedSecurityInfoW.argtypes = LPCWSTR, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p
+    a.SetNamedSecurityInfoW.restype = DWORD
+    k.LocalFree.argtypes, k.LocalFree.restype = (c_void_p,), c_void_p
+    descriptor, acl, present, default = c_void_p(), c_void_p(), BOOL(), BOOL()
+    if not convert(sddl, 1, byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
     try:
-        r = subprocess.run([_system("icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"*{_my_sid()}:F"],
-                           capture_output=True, encoding="utf-8", errors="replace", timeout=30)
+        if not get(descriptor, byref(present), byref(acl), byref(default)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not (present and acl):  # no list at all would mean access for everyone
+            raise OSError("no access list")
+        error = a.SetNamedSecurityInfoW(path, 1, 0x80000004, None, None, acl, None)  # a file; PROTECTED_DACL | DACL
+        if error:
+            raise ctypes.WinError(error)
+    finally:
+        k.LocalFree(descriptor)
+
+
+def only_this_user(path: Path) -> str:
+    """Mode 0600: this user is the only one on path's access list. Returns what went wrong, '' when nothing did. The list
+    is replaced, not edited: a folder Python made with mode 0700 hands down entries that icacls /inheritance:r leaves."""
+    try:
+        _replace_access(str(path), f"D:P(A;;FA;;;{_my_sid()})")
     except (OSError, subprocess.SubprocessError, TypeError) as e:
         return str(e)
-    return (r.stderr or r.stdout).strip() if r.returncode else ""
+    return ""

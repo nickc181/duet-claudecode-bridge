@@ -149,8 +149,8 @@ class InUse(unittest.TestCase):
         self.lane = self.dir / "lane"
         (self.lane / "sub").mkdir(parents=True)
         (self.lane / "sub" / "f").write_text("x", encoding="utf-8")
-        self.cwds, self.errors, self.asked = {os.getpid(): os.getcwd()}, {}, []
-        for p in (mock.patch.object(bridge_windows, "process_cwds", lambda: self.cwds),
+        self.cwds, self.unsure, self.errors, self.asked = {os.getpid(): os.getcwd()}, [], {}, []
+        for p in (mock.patch.object(bridge_windows, "process_cwds", lambda: (self.cwds, self.unsure)),
                   mock.patch.object(bridge_windows, "_open_error", self.open_error)):
             p.start()
             self.addCleanup(p.stop)
@@ -177,12 +177,19 @@ class InUse(unittest.TestCase):
         self.assertRegex(bridge_windows.in_use(self.lane), "^unknown: ")
         self.errors.clear()
         for cwds in ({}, {42: "x"}, {os.getpid(): str(self.dir)}, {os.getpid(): ""}):  # this process missing or misread
-            with mock.patch.object(bridge_windows, "process_cwds", return_value=cwds):
+            with mock.patch.object(bridge_windows, "process_cwds", return_value=(cwds, [])):
                 self.assertRegex(bridge_windows.in_use(self.lane), "^unknown: ", cwds)
         self.cwds[42] = "\\\\?\\PIPE\\"
         self.assertRegex(bridge_windows.in_use(self.lane), "^unknown: 42")
         with mock.patch.object(bridge_windows, "process_cwds", side_effect=OSError("no")):
             self.assertEqual(bridge_windows.in_use(self.lane), "unknown: no")
+
+    def test_a_process_that_may_hide_keeps_it_and_is_named(self):
+        self.unsure += [f"process {n} may work anywhere" for n in range(5)]
+        self.assertEqual(bridge_windows.in_use(self.lane), "unknown: process 0 may work anywhere; process 1 may work "
+                                                           "anywhere; process 2 may work anywhere and 2 more")
+        self.cwds[42] = str(self.lane)  # a sure answer comes first
+        self.assertEqual(bridge_windows.in_use(self.lane), "42")
 
     def test_reads_the_working_folder_from_a_process(self):
         text = "C:\\code\\é\\".encode("utf-16-le")
@@ -199,21 +206,21 @@ class InUse(unittest.TestCase):
             peb = None  # a system process without one
             self.assertIsNone(bridge_windows._cwd(5))
 
-    def test_a_process_that_cannot_be_read_counts_only_while_it_runs(self):
+    def test_a_process_that_cannot_be_read_is_judged_alone(self):
+        """One such process (Windows has some of its own) does not hide the others; it counts only while it runs."""
         k = mock.Mock()
         k.OpenProcess.side_effect = lambda access, inherit, pid: pid
-        for code, ends in ((0, False), (bridge_windows.STILL_ACTIVE, True)):
+        for code, why, unsure in ((0, "bash", []), (bridge_windows.STILL_ACTIVE, "", []),
+                                  (bridge_windows.STILL_ACTIVE, "bash", ["bash"])):
             def exit_code(process, out, code=code):
                 out._obj.value = code
                 return 1
             k.GetExitCodeProcess.side_effect = exit_code
             with mock.patch.object(bridge_windows, "_dlls", return_value=(k, None)), \
-                    mock.patch.object(bridge_windows, "_pids", return_value=[2, 3]), \
-                    mock.patch.object(bridge_windows, "_cwd", side_effect=["C:\\x", OSError("gone")]):
-                if ends:
-                    self.assertRaises(OSError, REAL_CWDS)
-                else:
-                    self.assertEqual(REAL_CWDS(), {2: "C:\\x"})
+                    mock.patch.object(bridge_windows, "_pids", return_value=[2, 3, 4]), \
+                    mock.patch.object(bridge_windows, "_may_hide", return_value=why), \
+                    mock.patch.object(bridge_windows, "_cwd", side_effect=["C:\\x", OSError(998, "no access"), "C:\\y"]):
+                self.assertEqual(REAL_CWDS(), ({2: "C:\\x", 4: "C:\\y"}, unsure))
 
     def test_a_process_that_cannot_be_opened(self):
         """Left out only when held_open is sure to see its working folder."""
@@ -236,10 +243,9 @@ class InUse(unittest.TestCase):
                     mock.patch.object(bridge_windows, "_pids", return_value=[7]), \
                     mock.patch.object(bridge_windows, "_program", side_effect=[program]), \
                     mock.patch.object(bridge_windows, "open", fake_open, create=True):
-                if sure:
-                    self.assertEqual(REAL_CWDS(), {}, program)
-                else:
-                    self.assertRaises(OSError, REAL_CWDS)
+                found, unsure = REAL_CWDS()
+            self.assertEqual((found, len(unsure)), ({}, 0 if sure else 1), program)
+            self.assertTrue(sure or unsure[0].startswith("process 7 may work anywhere ("), unsure)
         bridge_windows._like_git_bash.cache_clear()
 
     def test_reads_the_program_of_any_process(self):
@@ -320,6 +326,14 @@ class StopsAndLocks(unittest.TestCase):
             msvcrt.locking.side_effect = PermissionError
             self.assertFalse(bridge_common.hold_runner_lock())
             held[0].close()
+
+    def test_only_this_user_replaces_the_whole_access_list(self):
+        with mock.patch.object(bridge_windows, "_my_sid", return_value="S-1-5-21-7"), \
+                mock.patch.object(bridge_windows, "_replace_access") as replace:
+            self.assertEqual(bridge_windows.only_this_user(Path("f")), "")
+            replace.assert_called_once_with("f", "D:P(A;;FA;;;S-1-5-21-7)")
+            replace.side_effect = OSError("denied")
+            self.assertEqual(bridge_windows.only_this_user(Path("f")), "denied")
 
     def test_a_new_private_file_is_limited_to_this_user_on_windows(self):
         for windows, calls in ((True, 1), (False, 0)):

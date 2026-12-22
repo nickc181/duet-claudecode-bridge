@@ -35,7 +35,8 @@ class TokenEnvironmentTests(RunnerTestCase):
         # This fork's run_claude uses Popen (its own process group, so a timeout kills everything the run started).
         proc = mock.Mock(returncode=1)
         proc.communicate.return_value = ("", "test: no process started")
-        with mock.patch.object(runner.subprocess, "Popen", return_value=proc) as popen:
+        with mock.patch.object(runner.subprocess, "Popen", return_value=proc) as popen, \
+                mock.patch.object(runner.bridge_windows, "start_in_job", return_value=None):  # no process to put in a job
             runner.run_claude([], "test prompt", self.home, 10, "test job")
             child_env = popen.call_args.kwargs["env"]
             self.assertNotIn("DUET_BRIDGE_TOKEN", child_env)
