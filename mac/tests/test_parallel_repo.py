@@ -3,10 +3,12 @@ held main checkout, the checkout note in the prompt, worktree clean-up and the l
 
 Run: python3 -m unittest discover -s mac/tests -v
 """
+import os
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from test_bridge import Done, db
@@ -323,6 +325,27 @@ class Sweep(Parallel):
             job.wait()
         self.sweep()
         self.assertFalse(d.exists())
+
+    def test_linux_reads_proc_and_keeps_it_when_it_cannot(self):
+        proc = Path(tempfile.mkdtemp(dir=ROOT))
+        for pid in (os.getpid(), 4242):
+            (proc / str(pid)).mkdir()
+        (proc / str(os.getpid()) / "cwd").symlink_to("/")
+        d = self.lane()
+        cwd = proc / "4242" / "cwd"
+        with mock.patch.object(bridge_lanes, "sys", SimpleNamespace(platform="linux")), \
+                mock.patch.object(bridge_lanes, "PROC", proc):
+            cwd.symlink_to(d / "sub")
+            self.assertEqual(bridge_lanes._in_use(d), "4242")
+            self.sweep()
+            self.assertTrue(d.exists())
+            for bad in (proc / "missing", ROOT):  # no /proc, or one that does not even list this process
+                with mock.patch.object(bridge_lanes, "PROC", bad):
+                    self.assertIn("unknown", bridge_lanes._in_use(d))
+            cwd.unlink()
+            cwd.symlink_to(f"{d}-other")
+            self.sweep()
+            self.assertFalse(d.exists())
 
     def test_settle_ended_sweeps(self):
         d = self.lane()

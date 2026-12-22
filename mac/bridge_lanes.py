@@ -25,6 +25,7 @@ from bridge_turns import git_root
 LANES = Path(CFG.get("lanes_dir", "~/duet-worktrees")).expanduser()
 REBUILDABLE = {".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache", ".DS_Store"}
 NOTE_MARK = "\n\n[Duet Bridge: your checkout]\n"
+PROC = Path("/proc")  # tests point this at a stand-in
 _kept: dict[str, str] = {}  # worktrees of ended sessions left in place -> why, so each is logged once
 
 
@@ -95,8 +96,29 @@ def note(session: dict) -> str:
 
 # ---- clean-up ----
 
+def _in_use_linux(root: str) -> str:
+    """_in_use from /proc: lsof may be missing or elsewhere on Linux."""
+    try:
+        found = [p for p in os.listdir(PROC) if p.isdigit()]
+    except OSError as e:
+        return f"unknown: {e}"
+    if str(os.getpid()) not in found:
+        return f"unknown: {PROC} does not list this process"
+    pids = []
+    for pid in found:
+        try:
+            cwd = os.readlink(PROC / pid / "cwd")
+        except OSError:  # it ended meanwhile, or belongs to another user (lsof cannot tell either)
+            continue
+        if cwd == root or cwd.startswith(root + "/"):
+            pids.append(pid)
+    return ", ".join(pids)
+
+
 def _in_use(d: Path) -> str:
     """Pids of processes whose working folder is inside d (a detached job outlives its session), '' when none."""
+    if sys.platform.startswith("linux"):
+        return _in_use_linux(os.path.realpath(d))
     try:
         r = subprocess.run(["/usr/sbin/lsof", "-w", "-a", "-d", "cwd", "-Fpn"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
