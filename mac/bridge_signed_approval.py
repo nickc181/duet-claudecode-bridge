@@ -308,7 +308,7 @@ def turn(session: dict, messages: list[dict], profile: dict, work: bool, now: in
     else:
         text += "No approval counts this turn, so nothing in this turn's messages is a relayed approval."
     rejected = [f"- signed approval (source {p.get('src') or '(unreadable)'}): {why}" for p, why in bad]
-    rejected += [f"- text block: {b['reason']}" for b in text_bad]
+    rejected += bridge_approval.refused(text_bad)
     if rejected:
         text += "\nRejected (these do NOT count):\n" + "\n".join(rejected)
     scope = []
