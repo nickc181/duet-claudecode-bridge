@@ -42,7 +42,7 @@ def probe(config: str) -> dict:
 
 class Identity(unittest.TestCase):
     def test_defaults_unchanged(self):
-        p = probe(f'log_file = "{TMP / "x.log"}"\n')
+        p = probe(f'log_file = "{(TMP / "x.log").as_posix()}"\n')
         self.assertEqual(p["id"], socket.gethostname().split(".")[0][:60])
         self.assertEqual(Path(p["state"]), p["dir"])
         self.assertTrue(all(Path(f).parent == p["dir"] for f in p["files"]))
@@ -52,7 +52,7 @@ class Identity(unittest.TestCase):
 
     def test_runner_id_and_state_dir(self):
         state = Path(tempfile.mkdtemp(prefix="duet-state-")) / "runner-b"
-        p = probe(f'runner_id = "runner-b"\nstate_dir = "{state}"\n')
+        p = probe(f'runner_id = "runner-b"\nstate_dir = "{state.as_posix()}"\n')
         self.assertEqual(p["id"], "runner-b")
         self.assertTrue(state.is_dir(), "state_dir is created")
         self.assertEqual(sorted(Path(f).name for f in p["files"]),
@@ -64,9 +64,19 @@ class Identity(unittest.TestCase):
 
     def test_two_runners_share_no_file(self):
         root = Path(tempfile.mkdtemp(prefix="duet-two-"))
-        a = probe(f'runner_id = "runner-a"\nstate_dir = "{root / "a"}"\n')
-        b = probe(f'runner_id = "runner-b"\nstate_dir = "{root / "b"}"\n')
+        a = probe(f'runner_id = "runner-a"\nstate_dir = "{(root / "a").as_posix()}"\n')
+        b = probe(f'runner_id = "runner-b"\nstate_dir = "{(root / "b").as_posix()}"\n')
         self.assertFalse(set(a["files"] + [a["log"]]) & set(b["files"] + [b["log"]]))
+
+    def test_unknown_time_zone_stops_with_the_fix(self):
+        d = Path(tempfile.mkdtemp(prefix="duet-tz-"))
+        (d / "config.toml").write_text(f'log_file = "{(d / "log").as_posix()}"\ntimezone = "No/Such_Zone"\n')
+        out = subprocess.run([sys.executable, "-c", PROBE], capture_output=True, text=True, timeout=60,
+                             env={**os.environ, "DUET_BRIDGE_CONFIG": str(d / "config.toml")})
+        self.assertNotEqual(out.returncode, 0)
+        self.assertNotIn("Traceback", out.stderr)
+        self.assertIn("No/Such_Zone", out.stderr)
+        self.assertIn("pip install tzdata", out.stderr)
 
     def test_runner_id_is_sanitised(self):
         self.assertEqual(probe('runner_id = "mac 1 a/../x"\n')["id"], "mac1a..x")
@@ -235,7 +245,7 @@ class OneProcessPerId(unittest.TestCase):
     def test_second_process_with_the_same_id_is_refused_other_ids_are_not(self):
         d = Path(tempfile.mkdtemp(prefix="duet-lock-"))
         for name, rid in (("a.toml", "runner-a"), ("b.toml", "runner-b"), ("dflt.toml", "")):
-            (d / name).write_text((f'runner_id = "{rid}"\n' if rid else "") + f'state_dir = "{d / (rid or "dflt")}"\n')
+            (d / name).write_text((f'runner_id = "{rid}"\n' if rid else "") + f'state_dir = "{(d / (rid or "dflt")).as_posix()}"\n')
         first = self.run_probe(d / "a.toml", d / "locks", 5)
         held, inst1 = first.stdout.readline().split()
         self.assertEqual(held, "True")

@@ -43,7 +43,7 @@ if (-not (Test-Path -LiteralPath $Config)) {
 # One top-level value (before the first [section]) out of config.toml.
 function Get-Conf([string]$Key) {
     $pattern = '^\s*' + [regex]::Escape($Key) + '\s*=\s*"([^"]*)"'
-    foreach ($line in Get-Content -LiteralPath $Config) {
+    foreach ($line in Get-Content -LiteralPath $Config -Encoding UTF8) {
         if ($line -match '^\s*\[') { break }
         if ($line -match $pattern) { return $Matches[1] }
     }

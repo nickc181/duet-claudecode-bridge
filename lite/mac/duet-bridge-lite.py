@@ -32,7 +32,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CONFIG_FILE = Path(os.environ.get("DUET_LITE_CONFIG") or HERE / "config.toml").expanduser()
-CFG = tomllib.loads(CONFIG_FILE.read_text()) if CONFIG_FILE.exists() else {}
+CFG = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
 URL = (os.environ.get("DUET_LITE_URL") or CFG.get("url", "")).rstrip("/")
 TOKEN_FILE = Path(os.environ.get("DUET_LITE_TOKEN_FILE") or CFG.get("token_file", "~/.duet-bridge-lite-token")).expanduser()
 # Keep the runner's token out of every child process, including Claude Code.
@@ -80,7 +80,7 @@ _log_lock = threading.Lock()
 
 def log(msg: str) -> None:
     LOG.parent.mkdir(parents=True, exist_ok=True)
-    with _log_lock, LOG.open("a") as f:
+    with _log_lock, LOG.open("a", encoding="utf-8") as f:
         f.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}\n")
 
 
@@ -89,7 +89,7 @@ def token() -> str:
         return ENV_TOKEN.strip()
     if not TOKEN_FILE.exists():
         sys.exit(f"No bridge token at {TOKEN_FILE}. Run lite/worker/setup.sh first.")
-    return TOKEN_FILE.read_text().strip()
+    return TOKEN_FILE.read_text(encoding="utf-8").strip()
 
 
 def call(method: str, path: str, body: dict | None = None) -> dict:
@@ -141,7 +141,7 @@ def with_mcp(args: list[str]) -> list[str]:
     """Add the read-only server set when the flags ask for it."""
     if "--strict-mcp-config" not in args:
         return args
-    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=MCP_FILE.parent, delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", dir=MCP_FILE.parent, delete=False) as f:
         json.dump(mcp_config(), f)
     os.replace(f.name, MCP_FILE)  # atomic, because two turns can write it at once
     return ["--mcp-config", str(MCP_FILE), *args]
@@ -178,7 +178,7 @@ def transcript(sid: str) -> Path | None:
 
 def bg_map() -> dict:
     try:
-        return json.loads(BG_MAP.read_text())
+        return json.loads(BG_MAP.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -196,12 +196,12 @@ def remember_bg(claude_id: str, sid: str) -> None:
     with _log_lock:
         m = bg_map()
         m[claude_id] = sid
-        BG_MAP.write_text(json.dumps(m, indent=1))
+        BG_MAP.write_text(json.dumps(m, indent=1), encoding="utf-8")
 
 
 def find_agent(sid: str, key: str = "sessionId") -> dict | None:
     """A row of `claude agents`, stopped sessions included. A running one has a pid."""
-    r = subprocess.run([CLAUDE, "agents", "--json", "--all"], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([CLAUDE, "agents", "--json", "--all"], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     try:
         rows = json.loads(r.stdout or "[]")
     except ValueError:
@@ -212,7 +212,7 @@ def find_agent(sid: str, key: str = "sessionId") -> dict | None:
 def final_text(path: Path, offset: int) -> str:
     """The last answer written after offset: the text after the last tool call, like `claude -p` prints."""
     parts: list[str] = []
-    with path.open() as f:
+    with path.open(encoding="utf-8", errors="replace") as f:
         f.seek(offset)
         for line in f:
             try:
@@ -235,7 +235,7 @@ def stop_bg(a: dict | None) -> None:
     """Stop a running background session and wait until it is gone. `claude stop` returns before it exits."""
     if not (a and a.get("pid") and a.get("kind") == "background"):  # never one of your own windows
         return
-    subprocess.run([CLAUDE, "stop", a["id"]], capture_output=True, text=True, timeout=60)
+    subprocess.run([CLAUDE, "stop", a["id"]], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     for _ in range(30):
         b = find_agent(a["sessionId"])
         try:
@@ -259,7 +259,7 @@ def close_done_sessions() -> None:
         ended = {s.get("claude_id") for s in call("GET", "sessions?all=1")["sessions"] if s.get("status") == "ended"}
     except (urllib.error.URLError, TimeoutError, OSError, KeyError):
         ended = set()  # bridge out of reach: the quiet rule still runs
-    r = subprocess.run([CLAUDE, "agents", "--json", "--all"], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([CLAUDE, "agents", "--json", "--all"], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     try:
         rows = {a["sessionId"]: a for a in json.loads(r.stdout or "[]") if a.get("sessionId")}
     except ValueError:
@@ -273,13 +273,13 @@ def close_done_sessions() -> None:
             continue
         if a and a.get("kind") == "background":  # never one of your own windows
             stop_bg(a)
-            subprocess.run([CLAUDE, "rm", a["id"]], capture_output=True, text=True, timeout=60)
+            subprocess.run([CLAUDE, "rm", a["id"]], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
             log(f"closed {'ended' if claude_id in ended else 'quiet'} background session {a['id']} ({a.get('name')})")
         if claude_id in ended:
             with _log_lock:
                 m = bg_map()
                 m.pop(claude_id, None)
-                BG_MAP.write_text(json.dumps(m, indent=1))
+                BG_MAP.write_text(json.dumps(m, indent=1), encoding="utf-8")
 
 
 def run_bg_turn(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Path, timeout: int,
@@ -302,7 +302,7 @@ def run_bg_turn(claude_id: str, name: str, flags: list[str], prompt: str, cwd: P
         cmd += ["--name", name, *with_mcp(flags)]
     path = transcript(sid) if sid else None
     offset = path.stat().st_size if path else 0
-    r = subprocess.run([*cmd, "--", prompt], capture_output=True, text=True, cwd=cwd, timeout=120)
+    r = subprocess.run([*cmd, "--", prompt], capture_output=True, encoding="utf-8", errors="replace", cwd=cwd, timeout=120)
     said = (r.stdout + r.stderr).strip()
     m = re.search(r"backgrounded · (\w+)", said)
     if r.returncode or not m:
@@ -323,7 +323,7 @@ def run_bg_turn(claude_id: str, name: str, flags: list[str], prompt: str, cwd: P
         time.sleep(BG_POLL_SECS)
         a = find_agent(sid) or (time.sleep(BG_POLL_SECS) or find_agent(sid))  # one bad read is not a dead session
         if a is None or a.get("state") == "failed" or (not a.get("pid") and a.get("state") != "done"):
-            logs = subprocess.run([CLAUDE, "logs", sid[:8]], capture_output=True, text=True, timeout=60)
+            logs = subprocess.run([CLAUDE, "logs", sid[:8]], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
             err = ANSI.sub("", logs.stdout + logs.stderr)[-1500:]
             log(f"{label} background session ended badly: {a}\n{err}")
             return 1, "", f"The background session stopped ({(a or {}).get('state', 'gone')}). {err}"
@@ -411,7 +411,7 @@ def cmd_serve(_args) -> int:
 # ---- small commands ----
 
 def cmd_tell(args) -> int:
-    body = Path(args.file).read_text() if args.file else args.text
+    body = Path(args.file).read_text(encoding="utf-8") if args.file else args.text
     if not body:
         sys.exit("Give --text or --file.")
     m = call("POST", "messages", {"body": body})["message"]

@@ -16,7 +16,7 @@ from test_bridge import db
 import bridge_turns
 
 OVERRIDES = Path(__file__).resolve().parent / "work_overrides.toml"
-EXAMPLE = tomllib.loads(OVERRIDES.read_text())
+EXAMPLE = tomllib.loads(OVERRIDES.read_text(encoding="utf-8"))
 
 
 def profile(workspace: str, cfg: dict = EXAMPLE) -> dict:

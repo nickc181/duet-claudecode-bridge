@@ -226,7 +226,7 @@ class SessionCheck(unittest.TestCase):
             with mock.patch.object(rr, "RUNNER_LOG", runner_log), mock.patch.object(rr, "LOG", log), \
                     mock.patch.object(rr.time, "sleep"):
                 rc = rr.verify(call, rr.time.time(), "abc1234", before, True)
-            text = log.read_text()
+            text = log.read_text(encoding="utf-8")
         self.assertEqual(rc, 0, text)
         self.assertIn("sessions OK, unverified (past the 50-session page) ['old047', 'old048', 'old049']", text)
         self.assertNotIn("LOST", text)
@@ -267,12 +267,12 @@ class Generic(unittest.TestCase):
         cfg = TMP / "cfg" / "config.toml"
         cfg.parent.mkdir(parents=True, exist_ok=True)
         state = TMP / "state"
-        cfg.write_text(f'state_dir = "{state}"\n')
+        cfg.write_text(f'state_dir = "{state.as_posix()}"\n')
         m = load({"DUET_BRIDGE_CONFIG": str(cfg)})
         self.assertEqual(m.OFF, cfg.parent / "duet-bridge.OFF")  # the kill switch stays next to the config
         self.assertEqual(m.INFLIGHT, state / "duet-inflight.json")
         self.assertEqual(m.RUNNER_LOG, state / "duet-bridge.log")
-        cfg.write_text(f'state_dir = "{state}"\nlog_file = "{TMP / "own.log"}"\n')
+        cfg.write_text(f'state_dir = "{state.as_posix()}"\nlog_file = "{(TMP / "own.log").as_posix()}"\n')
         self.assertEqual(load({"DUET_BRIDGE_CONFIG": str(cfg)}).RUNNER_LOG, TMP / "own.log")
 
     def test_target_is_required(self):

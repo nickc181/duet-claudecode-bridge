@@ -47,10 +47,11 @@ from bridge_turns import alive, checkout_of, final_text, first_prompt, looks_dea
 
 def run_claude(args: list[str], prompt: str, cwd: Path, timeout: int, label: str) -> tuple[int, str, str]:
     """Run `claude -p` with the read-only server set when asked. Returns (rc, stdout, stderr); rc -1 is a timeout."""
+    prompt.encode("utf-8")  # a prompt that is not valid text stops here; errors="replace" below is for the output only
     # claude.ai connectors stay out of runs; [job_env] can add variables your own hooks read.
     # Own process group, so a timeout kills everything the run started, not just `claude` (its tools can outlive it).
     proc = subprocess.Popen([CLAUDE, "-p", "--output-format", "text", *with_mcp(args)], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", cwd=cwd,
                             env={**os.environ, **RUN_ENV}, start_new_session=True)
     try:
         stdout, stderr = proc.communicate(prompt, timeout=timeout)
@@ -108,7 +109,7 @@ def conversation_exists(claude_id: str) -> bool:
 
 def find_agent(sid: str, key: str = "sessionId") -> dict | None:
     """A row of `claude agents`, stopped sessions included. A running one has a pid."""
-    r = subprocess.run([CLAUDE, "agents", "--json", "--all"], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([CLAUDE, "agents", "--json", "--all"], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     try:
         rows = json.loads(r.stdout or "[]")
     except ValueError:
@@ -120,7 +121,7 @@ def stop_bg(a: dict | None) -> None:
     """Stop a running background session and wait until it is gone. `claude stop` returns before it exits."""
     if not (a and a.get("pid") and a.get("kind") == "background"):  # never one of your own windows
         return
-    subprocess.run([CLAUDE, "stop", a["id"]], capture_output=True, text=True, timeout=60)
+    subprocess.run([CLAUDE, "stop", a["id"]], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     for _ in range(30):
         b = find_agent(a["sessionId"])
         if not alive(a["pid"]) and not (b and b.get("pid")):  # the row can lose its pid before the process exits
@@ -138,7 +139,7 @@ def close_done_sessions() -> None:
         ended = {s.get("claude_id") for s in call("GET", "sessions?all=1")["sessions"] if s.get("status") == "ended"}
     except (urllib.error.URLError, TimeoutError, OSError, KeyError):
         ended = set()  # bridge out of reach: the quiet rule still runs
-    r = subprocess.run([CLAUDE, "agents", "--json", "--all"], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([CLAUDE, "agents", "--json", "--all"], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     try:
         rows = {a["sessionId"]: a for a in json.loads(r.stdout or "[]") if a.get("sessionId")}
     except ValueError:
@@ -152,31 +153,31 @@ def close_done_sessions() -> None:
             continue
         if a and a.get("kind") == "background":  # never one of your own windows
             stop_bg(a)
-            subprocess.run([CLAUDE, "rm", a["id"]], capture_output=True, text=True, timeout=60)
+            subprocess.run([CLAUDE, "rm", a["id"]], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
             log(f"closed {'ended' if claude_id in ended else 'quiet'} background session {a['id']} ({a.get('name')})")
         for old in bg_approvals().get(claude_id, {}).get("old", []):  # sessions its approval turns replaced
             b = rows.get(old)
             if b and b.get("kind") == "background" and not b.get("pid"):  # one with a pid was woken by someone
-                subprocess.run([CLAUDE, "rm", b["id"]], capture_output=True, text=True, timeout=60)
+                subprocess.run([CLAUDE, "rm", b["id"]], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
                 log(f"closed replaced background session {b['id']} ({b.get('name')})")
         if claude_id in ended:
             forget_approvals(claude_id)
             with _log_lock:
                 m = bg_map()
                 m.pop(claude_id, None)
-                BG_MAP.write_text(json.dumps(m, indent=1))
+                BG_MAP.write_text(json.dumps(m, indent=1), encoding="utf-8")
 
 
 def ledger() -> dict:
     try:
-        return json.loads(INFLIGHT.read_text())
+        return json.loads(INFLIGHT.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
 def _ledger_write(m: dict) -> None:
     tmp = INFLIGHT.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(m, indent=1))
+    tmp.write_text(json.dumps(m, indent=1), encoding="utf-8")
     os.replace(tmp, INFLIGHT)  # atomic: a crash mid-write never leaves a half file
 
 
@@ -248,7 +249,7 @@ def launch_bg(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Pat
     offset = path.stat().st_size if path else 0
     if approvals is not None:
         remember_approvals(claude_id, None)  # unknown until the launch is known: a crash here means a refresh, not a carry-over
-    r = subprocess.run([*cmd, "--", prompt], capture_output=True, text=True, cwd=cwd, timeout=120)
+    r = subprocess.run([*cmd, "--", prompt], capture_output=True, encoding="utf-8", errors="replace", cwd=cwd, timeout=120)
     said = (r.stdout + r.stderr).strip()
     m = re.search(r"backgrounded · (\w+)", said)
     if r.returncode or not m:
@@ -285,7 +286,7 @@ def wait_bg(sid: str, offset: int, deadline: float, timeout: int, label: str,
             return 1, "", ENDED_REPLY
         a = find_agent(sid) or (time.sleep(BG_POLL_SECS) or find_agent(sid))  # one bad read is not a dead session
         if looks_dead(a, grace_until):
-            logs = subprocess.run([CLAUDE, "logs", sid[:8]], capture_output=True, text=True, timeout=60)
+            logs = subprocess.run([CLAUDE, "logs", sid[:8]], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
             err = ANSI.sub("", logs.stdout + logs.stderr)[-1500:]
             log(f"{label} background session ended badly: {a}\n{err}")
             return 1, "", f"The background session stopped ({(a or {}).get('state', 'gone')}). {err}"
@@ -758,6 +759,10 @@ def cmd_poll(_args) -> int:
 
 
 def main() -> int:
+    if IS_WINDOWS:  # output sent to a pipe or file uses the code page there, which lacks some of our characters
+        for s in (sys.stdout, sys.stderr):
+            if hasattr(s, "reconfigure"):  # None under pythonw
+                s.reconfigure(encoding="utf-8", errors="replace")
     return cli_main(__doc__, cmd_serve, cmd_poll)
 
 if __name__ == "__main__":

@@ -105,7 +105,7 @@ class Base(unittest.TestCase):
 
     def reports(self):
         """Reports posted, then those still in the outbox (the serve loop flushes it on its next poll)."""
-        box = json.loads(db.REPORTS_FILE.read_text()) if db.REPORTS_FILE.exists() else {"pending": {}}
+        box = json.loads(db.REPORTS_FILE.read_text(encoding="utf-8")) if db.REPORTS_FILE.exists() else {"pending": {}}
         return [b["title"] for m, p, b in self.posts if p == "reports"] + [r["title"] for r in box["pending"].values()]
 
     def messages(self, sid="ses-1"):
@@ -380,7 +380,7 @@ class Unchanged(Base):
         self.assertEqual(self.worker_finishes(), [{"ok": True, "reply": "answer\nCONTINUE: B", "started": True}])
         self.assertEqual(self.reports(), [])
         self.assertEqual(bc.state("ses-1"), {})
-        self.assertFalse(bc.STATE.exists() and "ses-1" in json.loads(bc.STATE.read_text()))
+        self.assertFalse(bc.STATE.exists() and "ses-1" in json.loads(bc.STATE.read_text(encoding="utf-8")))
 
     def test_no_config_file(self):
         self.replies = [(True, "CONTINUE: B")]

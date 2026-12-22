@@ -41,7 +41,7 @@ git_history = ["Bash(git*reset*--hard*)", "Bash(git clean*)"]
 - Every rule list may be a plain list or a table of named groups.
 - `drop` removes default deny rules; `"group:<name>"` drops a whole group of `[default.work.denied_tools]`.
 - `add` appends deny rules, `allow_add` appends allow rules. A deny rule always wins over an allow rule.
-- `path = [...]` becomes `env.PATH` (joined with `:`), placed first in `env`.
+- `path = [...]` becomes `env.PATH` (joined with `:`, or `;` on Windows), placed first in `env`.
 - A workspace key replaces the default's; then `drop` removes and `add` / `allow_add` append.
 
 The example defines a `[default]` and two sample special cases: `trusted` loosens the default for a repo you trust

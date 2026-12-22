@@ -106,6 +106,8 @@ Open a window with `duet-code` instead of `claude`. On the warning screen about 
 
 Run `windows\setup.ps1` (after `npm install` and `npx wrangler login` in `worker\`), edit `windows\config.toml`, then run `windows\install.ps1`. It registers a scheduled task and a `duet-code.cmd` shim. The OFF switch lives in `windows\`.
 
+The runner needs Python's `tzdata` package on Windows, which has no time zone data of its own. `setup.ps1` installs it; if you set the PC up before that, or use another Python, run `python -m pip install tzdata`.
+
 ## Tests
 
 Runner and unit tests need no install and no network:

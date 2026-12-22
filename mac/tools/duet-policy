@@ -71,7 +71,7 @@ def surface(cfg: dict, ws: str) -> dict:
 
 
 def load_config(path: str) -> dict:
-    return tomllib.loads(Path(path).read_text())
+    return tomllib.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def policy_cfg(cfg: dict, pol_path: str) -> dict:
@@ -104,10 +104,10 @@ def verdict(f: list[str], call: str) -> tuple[str, list[str], list[str]]:
 
 
 def cmd_import(a) -> int:
-    text = Path(a.config).read_text()
+    text = Path(a.config).read_text(encoding="utf-8")
     out = policy.import_config(tomllib.loads(text), text)
     if a.out:
-        Path(a.out).write_text(out)
+        Path(a.out).write_text(out, encoding="utf-8")
         print(f"wrote {a.out}")
     else:
         sys.stdout.write(out)
@@ -115,7 +115,7 @@ def cmd_import(a) -> int:
 
 
 def explain_approval(a, cfg: dict) -> int:
-    raw = Path(a.approval).read_text().strip()
+    raw = Path(a.approval).read_text(encoding="utf-8").strip()
     token, quote = raw, None
     if raw.startswith("{"):
         j = json.loads(raw)
@@ -189,7 +189,7 @@ def cmd_explain(a) -> int:
 
 
 def cmd_test(a) -> int:
-    fx = tomllib.loads(Path(a.fixtures).read_text())
+    fx = tomllib.loads(Path(a.fixtures).read_text(encoding="utf-8"))
     pol = policy.compile_policy(policy.load(Path(a.policy)))
     bad = 0
     for i, c in enumerate(fx.get("case", []), 1):
@@ -245,7 +245,7 @@ def cmd_lint(a) -> int:
 
 
 def cmd_stage(a) -> int:
-    text = Path(a.config).read_text()
+    text = Path(a.config).read_text(encoding="utf-8")
     staged = policy.stage_config(text, Path(a.policy).name)
     if Path(a.out).resolve() == Path(a.config).resolve():
         sys.exit("stage-config never writes over the config it reads")
@@ -255,7 +255,7 @@ def cmd_stage(a) -> int:
     for ws in live.get("workspaces", {}):
         if any(canon(x) != canon(y) for x, y in zip(surface(via_policy, ws).values(), surface(expected, ws).values())):
             sys.exit(f"stage-config: {ws} compiles differently from `diff`'s policy side: not written")
-    Path(a.out).write_text(staged)
+    Path(a.out).write_text(staged, encoding="utf-8")
     print(f"wrote {a.out}: {len(text.splitlines())} -> {len(staged.splitlines())} lines; same flags as `diff`'s policy side")
     return 0
 

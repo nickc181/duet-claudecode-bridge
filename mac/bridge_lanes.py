@@ -31,7 +31,7 @@ _kept: dict[str, str] = {}  # worktrees of ended sessions left in place -> why, 
 
 def _git(repo: str | Path, *args: str) -> tuple[int, str]:
     try:
-        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         return -1, str(e)
     return r.returncode, (r.stdout if r.returncode == 0 else r.stderr).strip()
@@ -120,7 +120,7 @@ def _in_use(d: Path) -> str:
     if sys.platform.startswith("linux"):
         return _in_use_linux(os.path.realpath(d))
     try:
-        r = subprocess.run(["/usr/sbin/lsof", "-w", "-a", "-d", "cwd", "-Fpn"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["/usr/sbin/lsof", "-w", "-a", "-d", "cwd", "-Fpn"], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"unknown: {e}"
     pids, pid, root = [], "", os.path.realpath(d)
@@ -177,12 +177,12 @@ def free_pct() -> int | None:
     a healthy Mac often shows it nearly full while plenty of memory is free."""
     if sys.platform.startswith("linux"):  # a Linux runner (multi-machine routing): MemAvailable of MemTotal
         try:
-            m = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)
+            m = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines() if ":" in line)
             return int(int(m["MemAvailable"].split()[0]) * 100 / int(m["MemTotal"].split()[0]))
         except (OSError, KeyError, ValueError, ZeroDivisionError):
             return None
     try:
-        r = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_level"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_level"], capture_output=True, encoding="utf-8", errors="replace", timeout=10)
         return int(r.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None

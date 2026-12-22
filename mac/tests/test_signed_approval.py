@@ -21,8 +21,8 @@ import bridge_signed_approval as sa
 import ed25519_verify as ed
 
 FIX = Path(__file__).resolve().parent / "fixtures"
-RFC = json.loads((FIX / "rfc8032_ed25519.json").read_text())["vectors"]
-TOK = json.loads((FIX / "signed_tokens.json").read_text())
+RFC = json.loads((FIX / "rfc8032_ed25519.json").read_text(encoding="utf-8"))["vectors"]
+TOK = json.loads((FIX / "signed_tokens.json").read_text(encoding="utf-8"))
 CASES = {c["name"]: c for c in TOK["cases"]}
 NOW = TOK["now"]
 KID, PUB = TOK["kid"], TOK["public_key"]
@@ -53,7 +53,7 @@ class Base(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def lines(self) -> list[dict]:
-        return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
 
     def profile(self, ws: str, c: dict | None = None) -> dict:
         with mock.patch.dict(db.CFG, c or cfg(), clear=True):
@@ -174,7 +174,7 @@ class RejectReasons(Base):
     def test_nonce_store_prunes_expired_entries(self):
         sa.use_nonce("old", NOW - 1, NOW)
         sa.use_nonce("new", NOW + 100, NOW)
-        self.assertEqual([json.loads(x)["nonce"] for x in sa.NONCE_STORE.read_text().splitlines()], ["new"])
+        self.assertEqual([json.loads(x)["nonce"] for x in sa.NONCE_STORE.read_text(encoding="utf-8").splitlines()], ["new"])
 
     def test_test_key_only_under_tests(self):
         with mock.patch.dict(os.environ, {"DUET_BRIDGE_TEST": ""}):
@@ -343,7 +343,7 @@ class ExplainApproval(Base):
 
 class WorkerMinted(Base):
     """Regression: a token minted by the Worker's own code (worker/src/approval.ts, throwaway key test-throwaway)."""
-    W = json.loads((FIX / "worker_minted_token.json").read_text())
+    W = json.loads((FIX / "worker_minted_token.json").read_text(encoding="utf-8"))
 
     def test_signature_and_payload(self):
         part, sig = self.W["token"].split(".")

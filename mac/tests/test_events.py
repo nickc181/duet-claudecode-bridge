@@ -87,7 +87,7 @@ class Base(unittest.TestCase):
 
 def bridge_state_load():
     try:
-        return json.loads(db.REPORTS_FILE.read_text())
+        return json.loads(db.REPORTS_FILE.read_text(encoding="utf-8"))
     except OSError:
         return {"pending": {}, "sent": []}
 
@@ -272,7 +272,7 @@ class Turns(Base):
         acts = self.sent(self.tick())
         self.assertEqual(len(acts), 1)
         self.assertIn("example sessions: 3 blocked turns in a row", acts[0]["title"])
-        line = json.loads(self.turns.read_text().splitlines()[0])
+        line = json.loads(self.turns.read_text(encoding="utf-8").splitlines()[0])
         self.assertNotIn("messages", line["session"])
         self.assertEqual(line["state"], "blocked")
 
@@ -404,7 +404,7 @@ class ReviewFixes(Base):
         acts = self.tick(self.wake_cfg())
         wakes = [a for a in acts if a["do"] == "wake"]
         self.assertEqual(len(wakes), 1)  # one wake waits per session; the other event is reported
-        st = json.loads(bc.STATE.read_text())
+        st = json.loads(bc.STATE.read_text(encoding="utf-8"))
         p = st["ses-own1"]["wake"]["prompt"]
         self.assertTrue(p.startswith(be.GUARDRAIL))
         self.assertTrue(p.endswith(be.GUARDRAIL))
@@ -553,7 +553,7 @@ class ReviewFixes(Base):
 
     # SHOULD 8: the example's wake rule has a cooldown
     def test_example_wake_rule_has_a_cooldown(self):
-        ex = be.tomllib.loads((Path(be.__file__).parent / "events.example.toml").read_text())
+        ex = be.tomllib.loads((Path(be.__file__).parent / "events.example.toml").read_text(encoding="utf-8"))
         wake = [r for r in ex["rules"] if r["action"] == "wake"]
         self.assertTrue(wake and all(r.get("cooldown_secs") == 3600 for r in wake))
 
@@ -601,7 +601,7 @@ class Hooks(Base):
         with mock.patch.object(db, "call"), mock.patch.object(db, "flush_reports"):
             db.finish_turn("ses-h", True, "done\nBRIDGE-STATE: done", "N",
                            {"id": "ses-h", "workspace": "example", "mode": "read", "name": "N", "claude_id": "c"})
-        self.assertEqual(json.loads(self.turns.read_text())["sid"], "ses-h")
+        self.assertEqual(json.loads(self.turns.read_text(encoding="utf-8"))["sid"], "ses-h")
 
 
 if __name__ == "__main__":

@@ -96,7 +96,7 @@ GENUINE = {
 
 class LookAlikes(Base):
     def lines(self):
-        return [json.loads(x) for x in self.log.read_text().split("\n") if x] if self.log.exists() else []
+        return [json.loads(x) for x in self.log.read_text(encoding="utf-8").split("\n") if x] if self.log.exists() else []
 
     def turn(self, body: str, mode: str | None = "both") -> tuple[str, list[str]]:
         self.log.unlink(missing_ok=True)

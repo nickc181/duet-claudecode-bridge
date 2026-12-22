@@ -42,17 +42,17 @@ def save(data: dict, out: Path) -> Path:
     d.mkdir(parents=True, exist_ok=False)
     raw = json.dumps(data, sort_keys=True, indent=1).encode()
     (d / "export.json").write_bytes(raw)
-    (d / "SHA256").write_text(hashlib.sha256(raw).hexdigest() + "\n")
-    (d / "COUNTS").write_text(json.dumps(counts_of(data), sort_keys=True) + "\n")
+    (d / "SHA256").write_text(hashlib.sha256(raw).hexdigest() + "\n", encoding="utf-8")
+    (d / "COUNTS").write_text(json.dumps(counts_of(data), sort_keys=True) + "\n", encoding="utf-8")
     return d
 
 
 def verify(d: Path) -> bool:
     raw = (d / "export.json").read_bytes()
-    sha_ok = hashlib.sha256(raw).hexdigest() == (d / "SHA256").read_text().strip()
+    sha_ok = hashlib.sha256(raw).hexdigest() == (d / "SHA256").read_text(encoding="utf-8").strip()
     data = json.loads(raw)
     counts = counts_of(data)
-    counts_ok = counts == json.loads((d / "COUNTS").read_text())
+    counts_ok = counts == json.loads((d / "COUNTS").read_text(encoding="utf-8"))
     # The Worker's own counts, taken in the same call, must match the rows it sent.
     worker_ok = data.get("counts", counts) == counts
     print(f"{d}\n  sha256 {'OK' if sha_ok else 'MISMATCH'}  counts {'OK' if counts_ok else 'MISMATCH'}"

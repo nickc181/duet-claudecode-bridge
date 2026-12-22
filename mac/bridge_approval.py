@@ -140,7 +140,7 @@ def parse(body: str) -> list[dict]:
 def record(entry: dict) -> None:
     APPROVALS_LOG.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(APPROVALS_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a") as f:
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 

@@ -39,7 +39,7 @@ def open_in_ghostty(session: dict, cwd: Path, code: list[str]) -> None:
     # macOS asks once if the runner can control Ghostty. Until someone clicks, osascript waits; a refusal fails it.
     try:
         r = subprocess.run(["osascript", "-e", GHOSTTY_WINDOW, str(cwd), shell],
-                           capture_output=True, text=True, check=False, timeout=30)
+                           capture_output=True, encoding="utf-8", errors="replace", check=False, timeout=30)
         if r.returncode == 0:
             log(f"open_on_mac {session['id']}: opened in {cwd} (Ghostty window {r.stdout.strip()})")
             return
@@ -58,7 +58,7 @@ def open_in_terminal(session: dict, cwd: Path, code: list[str]) -> None:
     # macOS asks once if the runner can control Terminal. Until someone clicks, osascript waits; a refusal fails it.
     try:
         r = subprocess.run(["osascript", "-e", TERMINAL_WINDOW, shell],
-                           capture_output=True, text=True, check=False, timeout=30)
+                           capture_output=True, encoding="utf-8", errors="replace", check=False, timeout=30)
         if r.returncode == 0:
             log(f"open_on_mac {session['id']}: opened in {cwd} (Terminal window)")
             return
@@ -67,7 +67,7 @@ def open_in_terminal(session: dict, cwd: Path, code: list[str]) -> None:
         why = "no answer in 30 s (the macOS Automation prompt may be waiting)"
     # Second choice: a .command file opens in Terminal without any Automation grant.
     log(f"open_on_mac {session['id']}: Terminal AppleScript failed ({why}); using a .command file")
-    with tempfile.NamedTemporaryFile("w", suffix=".command", prefix="duet-open-", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".command", prefix="duet-open-", delete=False) as f:
         f.write(f"#!/bin/zsh -l\n{shell}\n")
         path = f.name
     os.chmod(path, 0o700)

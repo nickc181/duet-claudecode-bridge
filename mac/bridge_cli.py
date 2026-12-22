@@ -3,7 +3,7 @@ from bridge_common import *  # noqa: F401,F403 (call, json, sys, Path, OFF_FILE)
 
 
 def cmd_tell(args) -> int:
-    body = Path(args.file).read_text() if args.file else args.text
+    body = Path(args.file).read_text(encoding="utf-8") if args.file else args.text
     if not body:
         sys.exit("Give --text or --file.")
     m = call("POST", "messages", {"body": body})["message"]
@@ -12,7 +12,7 @@ def cmd_tell(args) -> int:
 
 
 def cmd_report(args) -> int:
-    body = Path(args.body_file).read_text() if args.body_file else args.body
+    body = Path(args.body_file).read_text(encoding="utf-8") if args.body_file else args.body
     if not body:
         sys.exit("Give --body or --body-file.")
     r = call("POST", "reports", {"title": args.title, "body": body, "sender": args.sender})["report"]

@@ -19,7 +19,7 @@ from unittest import mock
 
 TMP = Path(tempfile.mkdtemp(prefix="duet-fleet-test-")).resolve()
 if not os.environ.get("DUET_BRIDGE_CONFIG"):
-    (TMP / "config.toml").write_text(f'log_file = "{TMP / "test.log"}"\n')
+    (TMP / "config.toml").write_text(f'log_file = "{(TMP / "test.log").as_posix()}"\n')
     os.environ["DUET_BRIDGE_CONFIG"] = str(TMP / "config.toml")
 
 import fleet  # noqa: E402

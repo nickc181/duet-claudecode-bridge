@@ -16,7 +16,7 @@ from unittest import mock
 TMP = Path(tempfile.mkdtemp(prefix="duet-bridge-test-"))
 # "trusted" is the work-mode workspace the scheduling tests use (with no work_workspaces and no [work_default],
 # no workspace may run work mode).
-(TMP / "config.toml").write_text(f'log_file = "{TMP / "test.log"}"\nwork_workspaces = ["trusted"]\n')
+(TMP / "config.toml").write_text(f'log_file = "{(TMP / "test.log").as_posix()}"\nwork_workspaces = ["trusted"]\n')
 os.environ["DUET_BRIDGE_CONFIG"] = str(TMP / "config.toml")
 _spec = importlib.util.spec_from_file_location("duet_bridge", Path(__file__).resolve().parents[1] / "duet-bridge.py")
 db = importlib.util.module_from_spec(_spec)
@@ -56,7 +56,7 @@ class Ledger(unittest.TestCase):
     def test_put_and_drop(self):
         db.ledger_put("ses-a", {"sid": "s1"})
         db.ledger_put("ses-b", {"sid": "s2"})
-        self.assertEqual(json.loads(db.INFLIGHT.read_text()), {"ses-a": {"sid": "s1"}, "ses-b": {"sid": "s2"}})
+        self.assertEqual(json.loads(db.INFLIGHT.read_text(encoding="utf-8")), {"ses-a": {"sid": "s1"}, "ses-b": {"sid": "s2"}})
         db.ledger_drop("ses-a")
         self.assertEqual(db.ledger(), {"ses-b": {"sid": "s2"}})
         db.ledger_drop("ses-missing")  # no error
@@ -195,7 +195,7 @@ class JobTimeout(unittest.TestCase):
         with mock.patch.object(db, "CLAUDE", str(fake)):
             rc, _, err = db.run_claude([], "prompt", TMP, 1, "job t")
         self.assertEqual(rc, -1)
-        child = int(pidfile.read_text())
+        child = int(pidfile.read_text(encoding="utf-8"))
         time.sleep(0.2)
         with self.assertRaises(ProcessLookupError):
             os.kill(child, 0)

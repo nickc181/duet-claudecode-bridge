@@ -185,7 +185,7 @@ class TurnRules(unittest.TestCase):
         self.tmp.cleanup()
 
     def lines(self):
-        return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
 
     def test_flag_off_is_old_behaviour(self):
         for o in ({}, {"relayed_approval": False}, {"relayed_approval": "true"}):

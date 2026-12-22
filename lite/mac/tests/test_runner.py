@@ -98,7 +98,7 @@ class LiteRunnerTests(RunnerTestCase):
             self.assertEqual(path.parent, self.config.parent, path)
         full = (Path(__file__).resolve().parents[3] / "mac" / "duet-bridge.py")
         if full.exists():  # the full bridge ships in the same repo
-            text = full.read_text()
+            text = full.read_text(encoding="utf-8")
             for path in (runner.OFF_FILE, runner.LOG, runner.BG_MAP, runner.MCP_FILE):
                 self.assertNotIn(f'"{path.name}"', text, path)
         self.assertNotEqual(runner.TOKEN_FILE.name, ".duet-bridge-token")

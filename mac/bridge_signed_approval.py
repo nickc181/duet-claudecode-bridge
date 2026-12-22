@@ -159,7 +159,7 @@ def use_nonce(nonce: str, exp: int, now: int) -> None:
     store = NONCE_STORE
     store.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(store, os.O_RDWR | os.O_CREAT, 0o600)
-    with os.fdopen(fd, "r+") as f, bridge_common.file_lock(f):
+    with os.fdopen(fd, "r+", encoding="utf-8") as f, bridge_common.file_lock(f):
         live = []
         for line in f:
             try:

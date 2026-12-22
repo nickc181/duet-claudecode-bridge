@@ -12,6 +12,14 @@
 
 ### Fixes
 
+- Windows: the runner stopped at start where Python has no time zone data. `windows/setup.ps1` installs `tzdata`, and the
+  runner says what to do when a time zone cannot be loaded.
+- Windows: files, pipes and `claude`'s output are read and written as UTF-8, not in the PC's code page. Before, a background
+  session's start line was misread and some characters stopped a turn. Policy `path` entries are joined with `;` there.
+- `restart-runner.py`, and `fleet.py` install, uninstall and status, say they are macOS only and stop on other systems.
+  `restart-runner.py --dry-run` still works there.
+- Linux (commit bdee2d7, before the Windows changes above): worktrees of ended sessions (`auto_worktree_repos`) were never
+  removed; the check for running processes used the macOS path of `lsof`. It reads `/proc` there now.
 - Relayed and signed approvals accept only a Duet chat message id (`cmsg_...`) as the source; any `letters_...` id was
   accepted before. Update the Worker and the runner together.
 - An `OWNER-APPROVAL` text block counts only when the header stands alone at the very start of its line, outside a code

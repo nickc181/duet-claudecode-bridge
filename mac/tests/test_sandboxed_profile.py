@@ -218,7 +218,7 @@ class Channel(unittest.TestCase):
         self.tmp.cleanup()
 
     def lines(self):
-        return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
+        return [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
 
     def rules(self, body, p=SANDBOXED):
         return bridge_approval.turn_rules(session("sandboxed"), [{"id": "msg_1", "body": body}], p)

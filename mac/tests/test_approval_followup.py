@@ -54,7 +54,7 @@ class FakeClaude:
 
     def bg(self, args, prompt):
         old, flags = (args[1], args[2:]) if args[0] == "--resume" else (None, args)
-        history = self.file(old).read_text() if old else ""
+        history = self.file(old).read_text(encoding="utf-8") if old else ""
         sid = old
         if not old or (flags and old in self.rows):
             sid = str(uuid.uuid4())

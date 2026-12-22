@@ -19,10 +19,11 @@ File shape (every rule list may be a plain list or a table of named groups, conc
                                    work_rules, rules, repo_work_max                   ([workspace_work_overrides.<ws>])
     [workspace.<ws>.approval]      relayed, channels
 
-path = [...] is env.PATH joined with ":" and put first in env. drop may name "group:<name>", a group of
+path = [...] is env.PATH joined with ":" (";" on Windows) and put first in env. drop may name "group:<name>", a group of
 [default.work.denied_tools]. Semantics are the old ones: a workspace key replaces the default's, then drop removes,
 add / allow_add append."""
 import json
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -90,7 +91,7 @@ def _env(t: dict, where: str) -> dict | None:
         raise PolicyError(f"{where}.path must be a list of folders")
     if env and "PATH" in env:
         raise PolicyError(f"{where}: set PATH either in path or in env, not both")
-    return {"PATH": ":".join(path), **(env or {})}
+    return {"PATH": os.pathsep.join(path), **(env or {})}
 
 
 def _text(t: dict, key: str, where: str) -> None:
@@ -246,7 +247,7 @@ def compile_policy(pol: dict) -> dict:
 
 def load(path: Path) -> dict:
     try:
-        return tomllib.loads(Path(path).read_text())
+        return tomllib.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise PolicyError(f"policy file {path}: {e}") from e
 
@@ -528,7 +529,7 @@ def import_config(cfg: dict, text: str = "") -> str:
         com = src.key_comments(src_table, "env")
         if env and next(iter(env)) == "PATH":
             rest = {k: v for k, v in env.items() if k != "PATH"}
-            return com + [f"path = {_array(env['PATH'].split(':'))}"] + ([f"env = {_inline(rest)}"] if rest else [])
+            return com + [f"path = {_array(env['PATH'].split(os.pathsep))}"] + ([f"env = {_inline(rest)}"] if rest else [])
         return com + [f"env = {_inline(env)}"]
 
     def text_lines(o: dict, src_table: str, keys=("work_rules", "rules")) -> list[str]:

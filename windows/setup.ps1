@@ -25,6 +25,15 @@ if (-not (Test-Path -LiteralPath $WranglerCfg)) { Copy-Item -LiteralPath (Join-P
 $TokenFile = Join-Path $HOME '.duet-bridge-token'
 $PassFile = Join-Path $HOME '.duet-bridge-passphrase'
 
+# ---- 0. Time zone data: Windows has none that Python can read, and the runner needs it to start. ----
+# The same choice as install.ps1, so tzdata lands in the Python that runs the runner.
+$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+if (-not $pythonCmd) { $pythonCmd = Get-Command py -ErrorAction SilentlyContinue }
+if (-not $pythonCmd) { Fail 'Python is not on PATH. Install Python 3.11 or newer.' }
+$python = $pythonCmd.Source
+& $python -m pip install --quiet --disable-pip-version-check tzdata
+if ($LASTEXITCODE -ne 0) { Fail "Could not install tzdata. Run: & '$python' -m pip install tzdata" }
+
 # ---- 1. Secrets, made once and kept in private files. Never printed. ----
 # Windows has no umask; lock each file to this account instead.
 function Protect-File([string]$path) {
@@ -110,7 +119,7 @@ try {
 catch { Write-Host "ERROR: $url did not answer" -ForegroundColor Red }
 
 $runner = Join-Path (Join-Path $Repo 'mac') 'duet-bridge.py'
-& python $runner status | Out-Null
+& $python $runner status | Out-Null
 if ($LASTEXITCODE -eq 0) { Good 'This PC can reach the bridge' }
 else { Write-Host 'ERROR: the runner could not reach the bridge' -ForegroundColor Red }
 

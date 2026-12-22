@@ -33,14 +33,20 @@ import time
 import tomllib
 import urllib.error
 from datetime import datetime
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import bridge_state
 from bridge_common import CFG, CONFIG_FILE, REPORTS_FILE, STATE_DIR, log
 
 # The clock for quiet hours and the daily cap: timezone in config.toml (an IANA name), else DUET_BRIDGE_TZ, else UTC.
 TZ_NAME = CFG.get("timezone") or os.environ.get("DUET_BRIDGE_TZ") or "UTC"
-CT = ZoneInfo(TZ_NAME)
+try:
+    CT = ZoneInfo(TZ_NAME)
+except ZoneInfoNotFoundError:
+    why = (f"duet-bridge: no time zone data for {TZ_NAME!r}. Check timezone in config.toml (an IANA name). "
+           "Windows has no time zone data of its own: run python -m pip install tzdata")
+    log(why)  # the Windows scheduled task has no console
+    raise SystemExit(why) from None
 CONFIG = CONFIG_FILE.parent / "continue.toml"
 STATE = STATE_DIR / "duet-continue-state.json"
 OFF = CONFIG_FILE.parent / "duet-continue.OFF"
@@ -76,7 +82,7 @@ def until(sid: str) -> str:
 def settings(sid: str) -> dict | None:
     """The session's continue settings, or None when continue mode is off for it. Read fresh every call."""
     try:
-        cfg = tomllib.loads(CONFIG.read_text()).get("sessions", {}).get(sid)
+        cfg = tomllib.loads(CONFIG.read_text(encoding="utf-8")).get("sessions", {}).get(sid)
     except (OSError, tomllib.TOMLDecodeError) as e:
         if not isinstance(e, FileNotFoundError):
             log(f"continue: cannot read {CONFIG}: {e}; continue mode off for all")
@@ -117,13 +123,13 @@ def rules(sid: str) -> str:
 
 def _load() -> dict:
     try:
-        return json.loads(STATE.read_text())
+        return json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
 def _save(st: dict) -> None:
-    with tempfile.NamedTemporaryFile("w", dir=STATE.parent, suffix=".json", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=STATE.parent, suffix=".json", delete=False) as f:
         json.dump(st, f, indent=1)
     os.replace(f.name, STATE)
 
@@ -291,7 +297,7 @@ def waiting() -> set[str]:
 def switched_off(sid: str) -> bool:
     """True when continue.toml names this session with enabled = false: no event wakes for it either."""
     try:
-        cfg = tomllib.loads(CONFIG.read_text()).get("sessions", {}).get(sid)
+        cfg = tomllib.loads(CONFIG.read_text(encoding="utf-8")).get("sessions", {}).get(sid)
     except (OSError, tomllib.TOMLDecodeError):
         return False
     return isinstance(cfg, dict) and cfg.get("enabled", True) is False

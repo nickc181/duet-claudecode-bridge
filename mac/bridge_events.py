@@ -118,7 +118,7 @@ def check_gh(args: list[str]) -> None:
 
 
 def _gh_bin() -> str:
-    path = os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin"
+    path = os.pathsep.join([os.environ.get("PATH", ""), "/opt/homebrew/bin", "/usr/local/bin"])
     return shutil.which("gh", path=path) or "gh"
 
 
@@ -126,7 +126,7 @@ def run_gh(args: list[str]) -> str:
     """The real runner: stdout of `gh <args>`. Raises on refusal, a non-zero exit or a timeout."""
     check_gh(args)
     env = {**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_PAGER": "cat", "NO_COLOR": "1"}
-    p = subprocess.run([_gh_bin(), *args], capture_output=True, text=True, timeout=GH_TIMEOUT, env=env)
+    p = subprocess.run([_gh_bin(), *args], capture_output=True, encoding="utf-8", errors="replace", timeout=GH_TIMEOUT, env=env)
     if p.returncode:
         raise RuntimeError(f"gh {' '.join(args[:4])}: exit {p.returncode}: {p.stderr.strip()[:300]}")
     return p.stdout
@@ -143,7 +143,7 @@ def load_config(path: Path | None = None) -> dict | None:
     """events.toml, or None when it is missing (feature off). A broken file is logged and also means off."""
     path = path or CONFIG
     try:
-        return tomllib.loads(Path(path).read_text())
+        return tomllib.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, tomllib.TOMLDecodeError) as e:
@@ -163,7 +163,7 @@ def interval(path: Path | None = None) -> float:
 
 def load_state(path: Path) -> dict:
     try:
-        st = json.loads(Path(path).read_text())
+        st = json.loads(Path(path).read_text(encoding="utf-8"))
         return st if isinstance(st, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -176,7 +176,7 @@ class state_lock:
         self.path = Path(str(path) + ".lock")
 
     def __enter__(self):
-        self.f = open(self.path, "a+")
+        self.f = open(self.path, "a+", encoding="utf-8")
         self.lock = bridge_common.file_lock(self.f)
         self.lock.__enter__()
         return self
@@ -203,7 +203,7 @@ def save_state(path: Path, st: dict) -> None:
         if "last" in rs:
             rs["last"] = _prune(rs["last"], t, lambda v: v[1] if isinstance(v, list) else 0)
     path = Path(path)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, suffix=".json", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".json", delete=False) as f:
         json.dump(st, f, indent=1)
     os.replace(f.name, path)
 
@@ -225,7 +225,7 @@ def workspace_repos() -> list[tuple[str, str]]:
     for name, folder in CFG.get("workspaces", {}).items():
         try:
             p = subprocess.run(["git", "-C", expand(folder), "remote", "get-url", "origin"],
-                               capture_output=True, text=True, timeout=10)
+                               capture_output=True, encoding="utf-8", errors="replace", timeout=10)
         except (OSError, subprocess.TimeoutExpired):
             continue
         repo = repo_of_remote(p.stdout) if p.returncode == 0 else None
@@ -355,7 +355,7 @@ def status_line(path: str | None) -> str:
     if not path:
         return ""
     try:
-        text = Path(expand(path)).read_text(errors="replace")
+        text = Path(expand(path)).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
     sect = text.split("\n## Last run", 1)
@@ -459,7 +459,7 @@ def record_turn(bridge_id: str, ok: bool, reply: str, name: str = "", session: d
                     os.replace(path, str(path) + ".1")  # one old file kept; turns() finishes reading it first
             except FileNotFoundError:
                 pass
-            with open(path, "a") as f:
+            with open(path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(line) + "\n")
     except Exception as e:  # the record must never fail a turn
         log(f"events: could not record turn {bridge_id}: {e}")

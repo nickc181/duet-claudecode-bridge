@@ -39,7 +39,7 @@ IS_WINDOWS = sys.platform == "win32"
 # settings and its own OFF switch even when both live in one checkout.
 DEFAULT_CONFIG = REPO / "windows" / "config.toml" if IS_WINDOWS else HERE / "config.toml"
 CONFIG_FILE = Path(os.environ.get("DUET_BRIDGE_CONFIG") or DEFAULT_CONFIG).expanduser()
-CFG = tomllib.loads(CONFIG_FILE.read_text()) if CONFIG_FILE.exists() else {}
+CFG = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
 URL = (os.environ.get("DUET_BRIDGE_URL") or CFG.get("url", "")).rstrip("/")
 TOKEN_FILE = Path(os.environ.get("DUET_BRIDGE_TOKEN_FILE") or CFG.get("token_file", "~/.duet-bridge-token")).expanduser()
 # Keep the runner's token out of every child process, including Claude Code.
@@ -136,7 +136,7 @@ _log_lock = threading.Lock()
 
 def log(msg: str) -> None:
     LOG.parent.mkdir(parents=True, exist_ok=True)
-    with _log_lock, LOG.open("a") as f:
+    with _log_lock, LOG.open("a", encoding="utf-8") as f:
         f.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}\n")
 
 
@@ -166,7 +166,7 @@ def token() -> str:
         return ENV_TOKEN.strip()
     if not TOKEN_FILE.exists():
         sys.exit(f"No bridge token at {TOKEN_FILE}. Run worker/setup.sh first.")
-    return TOKEN_FILE.read_text().strip()
+    return TOKEN_FILE.read_text(encoding="utf-8").strip()
 
 
 def call(method: str, path: str, body: dict | None = None) -> dict:
@@ -212,7 +212,7 @@ def hold_runner_lock() -> bool:
         return True
     import fcntl
     LOCK_DIR.mkdir(parents=True, exist_ok=True)
-    f = (LOCK_DIR / f"{RUNNER_ID}.lock").open("a")
+    f = (LOCK_DIR / f"{RUNNER_ID}.lock").open("a", encoding="utf-8")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -252,7 +252,7 @@ def with_mcp(args: list[str]) -> list[str]:
     """Add the read-only server set when the flags ask for it."""
     if "--strict-mcp-config" not in args:
         return args
-    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=MCP_FILE.parent, delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", dir=MCP_FILE.parent, delete=False) as f:
         json.dump(mcp_config(), f)
     os.replace(f.name, MCP_FILE)  # atomic, because two turns can write it at once
     return ["--mcp-config", str(MCP_FILE), *args]
@@ -370,12 +370,12 @@ def git_sha() -> str:
     commit the installer wrote to VERSION at the top of the install; "?" when neither says."""
     try:
         sha = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--short", "HEAD"],
-                             capture_output=True, text=True, timeout=10).stdout.strip()
+                             capture_output=True, encoding="utf-8", errors="replace", timeout=10).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         sha = ""
     if sha:
         return sha
     try:
-        return re.sub(r"[^0-9a-f]", "", (REPO / "VERSION").read_text().strip().lower())[:12] or "?"
+        return re.sub(r"[^0-9a-f]", "", (REPO / "VERSION").read_text(encoding="utf-8").strip().lower())[:12] or "?"
     except OSError:
         return "?"

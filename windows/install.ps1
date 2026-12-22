@@ -56,6 +56,8 @@ else {
 
 $version = & $python -c 'import sys;print("%d.%d" % sys.version_info[:2])'
 if ([version]$version -lt [version]'3.11') { Fail "Python $version is too old; the runner needs 3.11 or newer (tomllib)." }
+& $python -c "import zoneinfo; zoneinfo.ZoneInfo('UTC')"
+if ($LASTEXITCODE -ne 0) { Fail "$python has no time zone data, and the runner needs it to start. Run: & '$python' -m pip install tzdata" }
 
 # ---- the task needs claude and node on PATH when it runs ----
 foreach ($tool in 'claude', 'node') {

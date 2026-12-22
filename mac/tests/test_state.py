@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 TMP = Path(tempfile.mkdtemp(prefix="duet-state-test-"))
-(TMP / "config.toml").write_text(f'log_file = "{TMP / "test.log"}"\n')
+(TMP / "config.toml").write_text(f'log_file = "{(TMP / "test.log").as_posix()}"\n')
 os.environ["DUET_BRIDGE_CONFIG"] = str(TMP / "config.toml")
 _spec = importlib.util.spec_from_file_location("duet_bridge_state_t", Path(__file__).resolve().parents[1] / "duet-bridge.py")
 db = importlib.util.module_from_spec(_spec)
@@ -113,7 +113,7 @@ class Reports(unittest.TestCase):
             db.flush_reports()
         self.assertIn(mock.call("POST", "turns/ses-1/finish", mock.ANY), call2.call_args_list)
         self.assertEqual(self.posted(call2), [])
-        self.assertEqual(json.loads(self.reports.read_text())["pending"], {})
+        self.assertEqual(json.loads(self.reports.read_text(encoding="utf-8"))["pending"], {})
 
     def test_title_falls_back_to_the_ledger_name_on_resume(self):
         with mock.patch.object(db, "call") as call:
@@ -129,7 +129,7 @@ class Reports(unittest.TestCase):
             db.finish_turn("ses-1", True, "Done.\nBRIDGE-STATE: done", True, "Site A-01")
         self.assertIn(mock.call("POST", "turns/ses-1/finish", mock.ANY), call.call_args_list)
         self.assertNotIn("ses-1", db.ledger(), "the turn finished normally")
-        self.assertEqual(len(json.loads(self.reports.read_text())["pending"]), 1)
+        self.assertEqual(len(json.loads(self.reports.read_text(encoding="utf-8"))["pending"]), 1)
         with mock.patch.object(db, "call") as call:
             db.flush_reports()  # the next poll
             db.flush_reports()

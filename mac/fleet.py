@@ -88,7 +88,7 @@ FREE_MODELS = {"<synthetic>"}  # Claude Code's own placeholder rows: no API call
 def flog(msg: str) -> None:
     try:
         FLOG.parent.mkdir(parents=True, exist_ok=True)
-        with FLOG.open("a") as f:
+        with FLOG.open("a", encoding="utf-8") as f:
             f.write(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}\n")
     except OSError:
         pass
@@ -390,7 +390,7 @@ def scan(con, root: Path = None, budget_files: int = 200) -> dict:
 
 def read_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text() or "{}")
+        return json.loads(path.read_text(encoding="utf-8") or "{}")
     except (OSError, ValueError):
         return {}
 
@@ -417,7 +417,7 @@ def worker_runners() -> list[dict]:
 
 def agents() -> list[dict]:
     try:
-        r = subprocess.run([bc.CLAUDE, "agents", "--json", "--all"], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([bc.CLAUDE, "agents", "--json", "--all"], capture_output=True, encoding="utf-8", errors="replace", timeout=30)
         return [a for a in json.loads(r.stdout or "[]") if isinstance(a, dict)]
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return []
@@ -473,7 +473,7 @@ def free_pct() -> int | None:
 def swap() -> tuple[float, float] | None:
     """(used MB, total MB) of swap."""
     try:
-        out = subprocess.run(["/usr/sbin/sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=10).stdout
+        out = subprocess.run(["/usr/sbin/sysctl", "-n", "vm.swapusage"], capture_output=True, encoding="utf-8", errors="replace", timeout=10).stdout
         t = re.search(r"total = ([\d.]+)M", out)
         u = re.search(r"used = ([\d.]+)M", out)
         return (float(u.group(1)), float(t.group(1))) if t and u else None
@@ -935,15 +935,15 @@ def cmd_scan() -> int:
 
 
 def plist_text() -> str:
-    return (TEMPLATE.read_text().replace("__LABEL__", LABEL).replace("__PYTHON__", PYTHON).replace("__FLEET__", str(HERE / "fleet.py"))
+    return (TEMPLATE.read_text(encoding="utf-8").replace("__LABEL__", LABEL).replace("__PYTHON__", PYTHON).replace("__FLEET__", str(HERE / "fleet.py"))
             .replace("__CONFIG__", str(bc.CONFIG_FILE)).replace("__LOG__", str(FLOG))
             .replace("__PATH__", f"{Path('~/.local/bin').expanduser()}:{Path(PYTHON).parent}:/usr/bin:/bin:/usr/sbin:/sbin"))
 
 
 def cmd_install() -> int:
     PLIST.parent.mkdir(parents=True, exist_ok=True)
-    PLIST.write_text(plist_text())
-    r = subprocess.run(["launchctl", "load", "-w", str(PLIST)], capture_output=True, text=True)
+    PLIST.write_text(plist_text(), encoding="utf-8")
+    r = subprocess.run(["launchctl", "load", "-w", str(PLIST)], capture_output=True, encoding="utf-8", errors="replace")
     print(f"installed {PLIST}; {'loaded' if r.returncode == 0 else 'load failed: ' + r.stderr.strip()}")
     print(f"page: http://{HOST}:{PORT}  log: {FLOG}")
     return r.returncode
@@ -951,7 +951,7 @@ def cmd_install() -> int:
 
 def cmd_uninstall() -> int:
     if PLIST.exists():
-        subprocess.run(["launchctl", "unload", "-w", str(PLIST)], capture_output=True, text=True)
+        subprocess.run(["launchctl", "unload", "-w", str(PLIST)], capture_output=True, encoding="utf-8", errors="replace")
         PLIST.unlink()
         print(f"unloaded and removed {PLIST}")
     else:
@@ -961,7 +961,7 @@ def cmd_uninstall() -> int:
 
 
 def cmd_status() -> int:
-    r = subprocess.run(["launchctl", "list", LABEL], capture_output=True, text=True)
+    r = subprocess.run(["launchctl", "list", LABEL], capture_output=True, encoding="utf-8", errors="replace")
     print(f"launchd: {'loaded' if r.returncode == 0 else 'not loaded'} ({PLIST} {'exists' if PLIST.exists() else 'absent'})")
     if DB_PATH.exists():
         con = connect()
@@ -980,12 +980,15 @@ def main(argv: list[str]) -> int:
     if cmd == "scan":
         return cmd_scan()
     if cmd in ("install", "uninstall", "status"):
+        if sys.platform != "darwin":
+            print(f"fleet {cmd}: macOS only (it uses launchd)", file=sys.stderr)
+            return 2
         return {"install": cmd_install, "uninstall": cmd_uninstall, "status": cmd_status}[cmd]()
     print(__doc__)
     return 2
 
 
-PAGE = (HERE / "fleet.html").read_text() if (HERE / "fleet.html").exists() else "<!doctype html><title>fleet</title>"
+PAGE = (HERE / "fleet.html").read_text(encoding="utf-8") if (HERE / "fleet.html").exists() else "<!doctype html><title>fleet</title>"
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

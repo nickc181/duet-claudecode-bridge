@@ -55,7 +55,7 @@ from zoneinfo import ZoneInfo
 # The same paths the runner uses (mac/bridge_common.py), worked out here so nothing of the runner is imported early.
 LIVE = Path(os.environ.get("DUET_BRIDGE_LIVE_DIR") or Path(__file__).resolve().parents[1]).expanduser()
 CONFIG = Path(os.environ.get("DUET_BRIDGE_CONFIG") or LIVE / "mac" / "config.toml").expanduser()
-CFG = tomllib.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+CFG = tomllib.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
 OFF = CONFIG.parent / "duet-bridge.OFF"
 STATE_DIR = Path(CFG["state_dir"]).expanduser() if CFG.get("state_dir") else CONFIG.parent
 INFLIGHT = STATE_DIR / "duet-inflight.json"
@@ -65,7 +65,8 @@ LOG = Path("~/Library/Logs/duet-bridge-restart.log").expanduser()
 RUNNER_LABEL = os.environ.get("DUET_BRIDGE_LABEL") or "com.example.duet-bridge"
 LABEL = f"{RUNNER_LABEL}.restart-once"
 PLIST = Path(f"~/Library/LaunchAgents/{LABEL}.plist").expanduser()
-SERVE = f"gui/{os.getuid()}/{RUNNER_LABEL}"
+UID = os.getuid() if hasattr(os, "getuid") else 0  # Windows has no uid (and no launchctl)
+SERVE = f"gui/{UID}/{RUNNER_LABEL}"
 TZ_NAME = CFG.get("timezone") or os.environ.get("DUET_BRIDGE_TZ") or "UTC"
 TZ = ZoneInfo(TZ_NAME)
 SESSIONS_CAP = 50  # the Worker's GET /bridge/sessions page size (worker/src/bridge.ts), with or without ?all=1
@@ -75,12 +76,12 @@ def log(msg: str) -> None:
     line = f"[{datetime.now(TZ):%Y-%m-%d %H:%M:%S %Z}] {msg}"
     print(line, flush=True)
     LOG.parent.mkdir(parents=True, exist_ok=True)
-    with LOG.open("a") as f:
+    with LOG.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
 def git(*args: str) -> str:
-    r = subprocess.run(["git", "-C", str(LIVE), *args], capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", str(LIVE), *args], capture_output=True, encoding="utf-8", errors="replace")
     if r.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout.strip()
@@ -133,7 +134,7 @@ def idle(call) -> tuple[bool, str]:
     sessions = call("GET", "sessions")["sessions"]
     waiting = [s["id"] for s in sessions if s.get("waiting_for_code")]
     busy_s = [s["id"] for s in sessions if s.get("status") == "busy"]
-    ledger = json.loads(INFLIGHT.read_text() or "{}") if INFLIGHT.exists() else {}
+    ledger = json.loads(INFLIGHT.read_text(encoding="utf-8") or "{}") if INFLIGHT.exists() else {}
     # A finished turn whose answer was never delivered is not running: the restart's re-attach delivers it.
     done = {bid for bid, e in ledger.items() if turn_finished(e)}
     done_ids = {ledger[bid].get("session_id", bid) for bid in done}
@@ -148,8 +149,8 @@ def idle(call) -> tuple[bool, str]:
 def drained(call) -> tuple[bool, str]:
     """Under the kill switch the runner does not check in, so judge by its own files: the in-flight ledger (running and
     queued turns) and the jobs its log shows started but not finished since it last started."""
-    ledger = json.loads(INFLIGHT.read_text() or "{}") if INFLIGHT.exists() else {}
-    tail = RUNNER_LOG.read_text(errors="ignore")[-400000:] if RUNNER_LOG.exists() else ""
+    ledger = json.loads(INFLIGHT.read_text(encoding="utf-8") or "{}") if INFLIGHT.exists() else {}
+    tail = RUNNER_LOG.read_text(encoding="utf-8", errors="ignore")[-400000:] if RUNNER_LOG.exists() else ""
     tail = tail[tail.rfind("serve: started at"):]
     started = re.findall(r"\] job (\S+) started", tail)
     jobs = [j for j in started if not re.search(rf"\] job {re.escape(j)} (done|failed)", tail)]
@@ -257,13 +258,13 @@ def go(target: str, until: str, now: bool, dry: bool = False, drain: bool = Fals
             log(f"restored {dest} from {src}")
         log(f"checkout {LIVE} on {branch}: {old} -> {new}; open headless sessions before: {before}")
         t0 = time.time()
-        r = subprocess.run(["launchctl", "kickstart", "-k", SERVE], capture_output=True, text=True)
+        r = subprocess.run(["launchctl", "kickstart", "-k", SERVE], capture_output=True, encoding="utf-8", errors="replace")
         log(f"kickstart -k {SERVE}: rc={r.returncode} {r.stdout.strip()} {r.stderr.strip()}")
     finally:
         OFF.unlink(missing_ok=True)
         log("kill switch off")
     rc = verify(call, t0, new, before, before_capped)
-    report(call, f"Bridge restart {'OK' if rc == 0 else 'CHECKS FAILED'} at {new}", LOG.read_text()[-3000:])
+    report(call, f"Bridge restart {'OK' if rc == 0 else 'CHECKS FAILED'} at {new}", LOG.read_text(encoding="utf-8")[-3000:])
     return rc
 
 
@@ -302,10 +303,10 @@ def verify(call, t0: float, sha: str, before: dict, before_capped: bool = False)
         if checked:
             ats.add(at)
             slots = ci.get("slots") or {}
-        started = f"serve: started at {sha}" in RUNNER_LOG.read_text(errors="ignore")[-20000:]
+        started = f"serve: started at {sha}" in RUNNER_LOG.read_text(encoding="utf-8", errors="ignore")[-20000:]
         if checked and started and len(ats) >= 3:
             break
-    tail = RUNNER_LOG.read_text(errors="ignore")[-200000:]
+    tail = RUNNER_LOG.read_text(encoding="utf-8", errors="ignore")[-200000:]
     tail = tail[tail.rfind(f"serve: started at {sha}"):]
     ended = {s["id"] for s in call("GET", "sessions?all=1")["sessions"] if s.get("status") == "ended"}
     reattached = re.findall(r"in-flight turn (\S+) \(.*after restart: reattach", tail)
@@ -340,7 +341,7 @@ def arm(args) -> int:
         "EnvironmentVariables": {"DUET_BRIDGE_LIVE_DIR": str(LIVE), "DUET_BRIDGE_CONFIG": str(CONFIG),
                                  "DUET_BRIDGE_LABEL": RUNNER_LABEL, "DUET_BRIDGE_TZ": TZ_NAME},
     }))
-    r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(PLIST)], capture_output=True, text=True)
+    r = subprocess.run(["launchctl", "bootstrap", f"gui/{UID}", str(PLIST)], capture_output=True, encoding="utf-8", errors="replace")
     log(f"armed {LABEL} (target {args.target}, until {args.until} {TZ_NAME}): rc={r.returncode} {r.stderr.strip()}")
     return r.returncode
 
@@ -348,7 +349,7 @@ def arm(args) -> int:
 def disarm(_args=None) -> int:
     PLIST.unlink(missing_ok=True)
     log(f"disarming {LABEL} (plist removed; bootout ends this job if it is the one running)")
-    r = subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True, text=True)
+    r = subprocess.run(["launchctl", "bootout", f"gui/{UID}/{LABEL}"], capture_output=True, encoding="utf-8", errors="replace")
     log(f"disarmed {LABEL}: rc={r.returncode}")
     return 0
 
@@ -372,6 +373,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     a = parser().parse_args()
+    dry = getattr(a, "dry_run", False) and not a.then_bootout  # a dry run never reaches launchctl
+    if sys.platform != "darwin" and not dry:
+        print("restart-runner: macOS only (it restarts the runner through launchd)", file=sys.stderr)
+        return 2
     if a.cmd == "disarm":
         return disarm()
     if a.cmd in ("arm", "rollback") and not a.dry_run:

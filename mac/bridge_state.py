@@ -47,7 +47,7 @@ def turn_key(bridge_id: str, entry: dict | None, reply: str) -> str:
 
 def _load(path: Path) -> dict:
     try:
-        box = json.loads(path.read_text())
+        box = json.loads(path.read_text(encoding="utf-8"))
         return {"pending": dict(box.get("pending", {})), "sent": list(box.get("sent", []))}
     except (OSError, ValueError, AttributeError):
         return {"pending": {}, "sent": []}
@@ -55,7 +55,7 @@ def _load(path: Path) -> dict:
 
 def _save(path: Path, box: dict) -> None:
     box["sent"] = box["sent"][-KEEP_SENT:]
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, suffix=".json", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".json", delete=False) as f:
         json.dump(box, f, indent=1)
     os.replace(f.name, path)
 

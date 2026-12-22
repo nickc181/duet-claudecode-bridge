@@ -28,7 +28,7 @@ PATH_RE = re.compile(r"(?:^|(?<=[\s`'\"(\[<=:]))(~/[^\s`'\"<>]*|/[^\s`'\"<>]+)",
 def final_text(path: Path, offset: int) -> str:
     """The last answer written after offset: the text after the last tool call, like `claude -p` prints."""
     parts: list[str] = []
-    with path.open() as f:
+    with path.open(encoding="utf-8", errors="replace") as f:
         f.seek(offset)
         for line in f:
             try:
@@ -51,7 +51,7 @@ def alive(pid: int) -> bool:
     """True while the process runs. On Windows, os.kill(pid, 0) sends Ctrl+C, so ask tasklist instead."""
     if IS_WINDOWS:
         out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
-                             capture_output=True, text=True, timeout=30).stdout
+                             capture_output=True, encoding="utf-8", errors="replace", timeout=30).stdout
         return f'"{pid}"' in out
     try:
         os.kill(pid, 0)
@@ -74,7 +74,7 @@ def looks_dead(a: dict | None, grace_until: float) -> bool:
 
 def bg_map() -> dict:
     try:
-        return json.loads(BG_MAP.read_text())
+        return json.loads(BG_MAP.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -88,13 +88,13 @@ def remember_bg(claude_id: str, sid: str) -> None:
     with _log_lock:
         m = bg_map()
         m[claude_id] = sid
-        BG_MAP.write_text(json.dumps(m, indent=1))
+        BG_MAP.write_text(json.dumps(m, indent=1), encoding="utf-8")
 
 
 def bg_approvals() -> dict:
     """{claude_id: {"key": approval key of the last launch (None: unknown), "old": [sessions its copies replaced]}}"""
     try:
-        return json.loads(BG_APPROVALS.read_text())
+        return json.loads(BG_APPROVALS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -106,20 +106,20 @@ def remember_approvals(claude_id: str, key: str | None, old: str | None = None) 
         e["key"] = key
         if old:
             e["old"].append(old)
-        BG_APPROVALS.write_text(json.dumps(m, indent=1))
+        BG_APPROVALS.write_text(json.dumps(m, indent=1), encoding="utf-8")
 
 
 def forget_approvals(claude_id: str) -> None:
     with _log_lock:
         m = bg_approvals()
         if m.pop(claude_id, None) is not None:
-            BG_APPROVALS.write_text(json.dumps(m, indent=1))
+            BG_APPROVALS.write_text(json.dumps(m, indent=1), encoding="utf-8")
 
 
 def first_prompt(path: Path) -> str:
     """The first prompt of a conversation transcript (Claude Code's jsonl), or '' when there is none."""
     try:
-        with path.open() as f:
+        with path.open(encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
                     r = json.loads(line)
@@ -137,7 +137,7 @@ def git_root(path: Path) -> str | None:
     """The main checkout of the git repository holding path (a worktree maps to its main repo), or None."""
     try:
         r = subprocess.run(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                           capture_output=True, text=True, timeout=10)
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if r.returncode or not r.stdout.strip():
@@ -151,7 +151,7 @@ def checkout_root(path: Path) -> str | None:
     ~/code/MyRepo and ~/code/myrepo are one); None outside a work tree."""
     try:
         r = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-                           capture_output=True, text=True, timeout=10)
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout.strip() or None if r.returncode == 0 else None

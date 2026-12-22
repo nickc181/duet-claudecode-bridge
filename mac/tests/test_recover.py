@@ -97,7 +97,7 @@ class Reattach(unittest.TestCase):
         self.assertTrue(msgs[0].startswith("[auto-turn 3/24] Step: step B\n\nHere is the answer."))
         self.assertEqual(db.ledger(), {})
         self.assertIn("R — auto-turn 3/24 — done", self.reports() + [
-            r["title"] for r in json.loads(Path(db.REPORTS_FILE).read_text()).get("pending", {}).values()])
+            r["title"] for r in json.loads(Path(db.REPORTS_FILE).read_text(encoding="utf-8")).get("pending", {}).values()])
 
 
 if __name__ == "__main__":

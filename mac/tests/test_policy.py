@@ -9,6 +9,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -39,7 +40,9 @@ os.environ["DUET_BRIDGE_CONFIG"] = _env  # the tool points it at /dev/null for i
 def sample_config_text() -> str:
     """The sample rules as config.toml blocks: read-mode allowed_tools first, then [workspaces], then the work blocks."""
     ws = "".join(f'{w} = "{p}"\n' for w, p in WORKSPACES.items())
-    return f'model = "opus"\nallowed_tools = ["Read", "Glob", "Grep"]\n\n[workspaces]\n{ws}\n' + SAMPLE_BLOCKS.read_text()
+    # The blocks are written for macOS; PATH takes this OS's separator, as compile_policy gives it.
+    blocks = re.sub(r'PATH = "[^"]*"', lambda m: m.group().replace(":", os.pathsep), SAMPLE_BLOCKS.read_text(encoding="utf-8"))
+    return f'model = "opus"\nallowed_tools = ["Read", "Glob", "Grep"]\n\n[workspaces]\n{ws}\n' + blocks
 
 
 def sample_config() -> dict:
@@ -101,7 +104,7 @@ class Fixtures(unittest.TestCase):
 
     def test_every_default_deny_group_has_a_fixture_per_workspace(self):
         groups = policy.load(POLICY)["default"]["work"]["denied_tools"]
-        cases = tomllib.loads(FIXTURES.read_text())["case"]
+        cases = tomllib.loads(FIXTURES.read_text(encoding="utf-8"))["case"]
         for ws in WORKSPACES:
             for g, rules in groups.items():
                 hit = [c for c in cases if c["ws"] == ws and c.get("mode", "work") == "work"
@@ -136,7 +139,7 @@ class Compile(unittest.TestCase):
     def test_shape_and_groups(self):
         c = policy.compile_policy(tomllib.loads(MINI))
         self.assertEqual(c["work_default"], {"denied_tools": ["Bash(git push -f*)", "Bash(git clean*)", "Edit(~/Library/**)"],
-                                             "env": {"PATH": "/a:/b", "X": "1"}, "relayed_approval": True})
+                                             "env": {"PATH": os.pathsep.join(["/a", "/b"]), "X": "1"}, "relayed_approval": True})
         self.assertEqual(c["workspace_work_overrides"]["mf"], {
             "denied_tools_drop": ["Edit(~/Library/**)", "Bash(git clean*)"],
             "denied_tools_add": ["Edit(~/Library/Keychains/**)"], "relayed_approval_channels": ["c1"]})
@@ -173,7 +176,7 @@ class Switch(unittest.TestCase):
         d = write(MINI)
         cfg = {"policy_file": "policy.toml", "workspaces": {"mf": "/tmp"}}
         policy.overlay(cfg, d)
-        self.assertEqual(cfg["work_default"]["env"]["PATH"], "/a:/b")
+        self.assertEqual(cfg["work_default"]["env"]["PATH"], os.pathsep.join(["/a", "/b"]))
 
     def test_fails_closed(self):
         d = write(MINI)
@@ -185,15 +188,15 @@ class Switch(unittest.TestCase):
 
     def test_the_runner_will_not_start_on_a_broken_policy(self):
         d = write("version = 1\n[default]\nbogus = 1\n")
-        (d / "config.toml").write_text(f'policy_file = "policy.toml"\nlog_file = "{d / "log"}"\n')
+        (d / "config.toml").write_text(f'policy_file = "policy.toml"\nlog_file = "{(d / "log").as_posix()}"\n')
         r = subprocess.run([sys.executable, "-c", "import bridge_common"], cwd=MAC, capture_output=True, text=True,
                            env={**os.environ, "DUET_BRIDGE_CONFIG": str(d / "config.toml"), "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("unknown key(s) bogus", r.stderr)
 
     def test_the_runner_loads_a_good_policy(self):
-        d = write(POLICY.read_text())
-        (d / "config.toml").write_text(f'policy_file = "policy.toml"\nlog_file = "{d / "log"}"\n'
+        d = write(POLICY.read_text(encoding="utf-8"))
+        (d / "config.toml").write_text(f'policy_file = "policy.toml"\nlog_file = "{(d / "log").as_posix()}"\n'
                                        '[workspaces]\nexample = "/tmp"\ntrusted = "/tmp"\nsandboxed = "/tmp"\n')
         code = "import bridge_common as b, json; print(json.dumps(b.work_flags('sandboxed')))"
         r = subprocess.run([sys.executable, "-c", code], cwd=MAC, capture_output=True, text=True,
@@ -293,7 +296,7 @@ denied_tools_drop = ["Bash(sudo *)"]
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "config.toml"
             path.write_text(sample_config_text())
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
         staged = cli.cli_cfg_from_staged(policy.stage_config(text), str(POLICY))
         expected = cli.policy_cfg(tomllib.loads(text), str(POLICY))
         for ws in WORKSPACES:
