@@ -24,6 +24,8 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+import bridge_common
+
 APPROVALS_LOG = Path(os.environ.get("DUET_BRIDGE_APPROVALS_LOG", "~/Library/Logs/duet-bridge/relayed-approvals.jsonl")).expanduser()
 HEADER = re.compile(r"OWNER-APPROVAL[ \t]*")
 # A line with only the header, quoted or indented: always logged. Any other look-alike (text around it, markdown, other
@@ -138,8 +140,7 @@ def parse(body: str) -> list[dict]:
 
 
 def record(entry: dict) -> None:
-    APPROVALS_LOG.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(APPROVALS_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    fd = bridge_common.open_private(APPROVALS_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 

@@ -513,7 +513,7 @@ class Backfill(Base):
             with mock.patch.object(fleet.os, "nice", create=True) as nice:
                 self.assertEqual(fleet.cmd_scan(), 0)
                 nice.assert_called_once_with(10)
-                del fleet.os.nice  # Windows has none
+            with mock.patch.object(fleet, "os", object()):  # Windows has no os.nice
                 self.assertEqual(fleet.cmd_scan(), 0)
 
 

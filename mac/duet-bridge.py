@@ -38,6 +38,7 @@ import bridge_events  # noqa: E402
 import bridge_lanes  # noqa: E402
 import bridge_recover  # noqa: E402
 import bridge_state  # noqa: E402
+import bridge_windows  # noqa: E402
 from bridge_common import git_sha, reconcile_action  # noqa: E402,F401
 from bridge_turns import bg_approvals, bg_map, conv_id, forget_approvals, remember_approvals, remember_bg  # noqa: E402,F401
 from bridge_turns import alive, checkout_of, final_text, first_prompt, looks_dead, place, ready_parked  # noqa: E402,F401
@@ -52,22 +53,26 @@ def run_claude(args: list[str], prompt: str, cwd: Path, timeout: int, label: str
     # Own process group, so a timeout kills everything the run started, not just `claude` (its tools can outlive it).
     proc = subprocess.Popen([CLAUDE, "-p", "--output-format", "text", *with_mcp(args)], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace", cwd=cwd,
-                            env={**os.environ, **RUN_ENV}, start_new_session=True)
+                            env={**os.environ, **RUN_ENV}, start_new_session=True,
+                            creationflags=bridge_windows.CREATE_SUSPENDED if IS_WINDOWS else 0)
+    job = bridge_windows.start_in_job(proc) if IS_WINDOWS else None  # Windows has no process groups to kill
     try:
         stdout, stderr = proc.communicate(prompt, timeout=timeout)
     except subprocess.TimeoutExpired:
-        kill_group(proc)
+        kill_group(proc, job)
         return -1, "", f"stopped after {timeout} seconds"
+    finally:
+        bridge_windows.close(job)
     out = stdout.strip()
     # Full output goes to the log, never a truncated head.
     log(f"{label} rc={proc.returncode} bytes={len(out)}\n----- output -----\n{out}\n----- stderr -----\n{stderr.strip()}\n----- end -----")
     return proc.returncode, out, stderr.strip()
 
 
-def kill_group(proc: subprocess.Popen) -> None:
+def kill_group(proc: subprocess.Popen, job: int | None = None) -> None:
     try:
         if IS_WINDOWS:
-            proc.kill()
+            bridge_windows.kill_tree(proc, job)
         else:
             os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):

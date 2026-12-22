@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+import bridge_windows
 import policy
 
 try:
@@ -161,6 +162,18 @@ def file_lock(f):
         msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def open_private(path: Path, flags: int) -> int:
+    """os.open for a file only this user may read, made with its folder when missing."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    new = IS_WINDOWS and not path.exists()
+    fd = os.open(path, flags, 0o600)
+    if new:  # Windows ignores the mode
+        why = bridge_windows.only_this_user(path)
+        if why:
+            log(f"{path}: could not be limited to this user, so it keeps its folder's access: {why}")
+    return fd
+
+
 def token() -> str:
     if ENV_TOKEN and ENV_TOKEN.strip():
         return ENV_TOKEN.strip()
@@ -201,20 +214,21 @@ def workspace_dir(name: str) -> Path | None:
 _SHA: list[str] = []
 # A nonce per runner process: the Worker flags two live processes that report one runner_id.
 INSTANCE = os.urandom(8).hex()
-# One serve process per runner_id per machine: an flock held for the process's life (released when it dies).
+# One serve process per runner_id per machine: a file lock held for the process's life (released when it dies).
 LOCK_DIR = Path(os.environ.get("DUET_BRIDGE_LOCK_DIR") or Path(tempfile.gettempdir()) / "duet-bridge-runners")
 _lock_fd: list = []
 
 
 def hold_runner_lock() -> bool:
-    """False when another live process already serves this runner_id here. Windows: no check (always True)."""
-    if IS_WINDOWS:
-        return True
-    import fcntl
+    """False when another live process already serves this runner_id here."""
     LOCK_DIR.mkdir(parents=True, exist_ok=True)
     f = (LOCK_DIR / f"{RUNNER_ID}.lock").open("a", encoding="utf-8")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        else:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
         f.close()
         return False

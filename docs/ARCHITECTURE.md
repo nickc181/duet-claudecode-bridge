@@ -6,7 +6,7 @@
 |---|---|---|
 | **Worker** | Cloudflare Workers | `worker/src/index.ts` (routing, OAuth provider set-up), `authorize.ts` (passphrase page, redirect guard), `mcp.ts` + `catalog.ts` (the MCP endpoint and Duet's 13 tools), `bridge.ts` (the Mac's private API under `/bridge/*`) |
 | **Mailbox** | one SQLite Durable Object (`Mailbox`, id `main`) | `worker/src/mailbox.ts`, `readers.ts` (per-reader read state, so one client reading a message does not hide it from another) |
-| **Runner** | the Mac, under launchd | `mac/duet-bridge.py` (serve loop, turns, slots), `bridge_common.py` (config, rules, flags), `bridge_turns.py` (checkout/repo keys, parking), `bridge_lanes.py` (automatic worktrees, free memory), `bridge_approval.py` (relayed approvals), `bridge_state.py` (BRIDGE-STATE reports), `bridge_continue.py` (continue mode), `bridge_recover.py` (restart recovery), `bridge_open.py` (terminal windows), `bridge_cli.py` (commands) |
+| **Runner** | the Mac, under launchd | `mac/duet-bridge.py` (serve loop, turns, slots), `bridge_common.py` (config, rules, flags), `bridge_turns.py` (checkout/repo keys, parking), `bridge_lanes.py` (automatic worktrees, free memory), `bridge_windows.py` (Windows system calls), `bridge_approval.py` (relayed approvals), `bridge_state.py` (BRIDGE-STATE reports), `bridge_continue.py` (continue mode), `bridge_recover.py` (restart recovery), `bridge_open.py` (terminal windows), `bridge_cli.py` (commands) |
 | **Channel** | inside a `duet-code` window | `channel/channel.mjs` (a Claude Code channel over a WebSocket to the Worker), `channel/stop-hook.mjs` (sends a window back once if it answered Duet only in the terminal) |
 
 ## Data flow

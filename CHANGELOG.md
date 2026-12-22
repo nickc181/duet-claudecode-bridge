@@ -18,6 +18,15 @@
   session's start line was misread and some characters stopped a turn. Policy `path` entries are joined with `;` there.
 - Windows: a task that names `C:\code\my-project` (or `C:/...`) runs under that repo's checkout; before, only `/` and `~/`
   paths were seen, so such turns queued behind each other. The fleet view matches Windows folders to their workspaces.
+- Windows: automatic worktrees of ended sessions are removed, unless a process works in one or holds something in it open;
+  when that cannot be told, the worktree stays. A second runner with the same `runner_id` refuses to start.
+- Windows: a read-only run that times out takes the programs it started with it (a job object). Where no job can be made,
+  `taskkill /T` does it; that follows parent process ids, so the runner uses it only while it still holds the run's own
+  process, and a program whose parent has ended can stay.
+- Windows: new approval files are readable by your user only. If `icacls` fails, the runner logs it and the file keeps its
+  folder's access. Files made before this version are not changed.
+- Windows: `duet-delete-branch` is checked out with the line ends Bash needs. The runner does not start it: Claude Code's
+  own shell does, which must be Git Bash for this script.
 - `restart-runner.py`, and `fleet.py` install, uninstall and status, say they are macOS only and stop on other systems.
   `restart-runner.py --dry-run` still works there.
 - Linux (commit bdee2d7, before the Windows changes above): worktrees of ended sessions (`auto_worktree_repos`) were never

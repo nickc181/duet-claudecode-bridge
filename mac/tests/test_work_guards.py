@@ -7,6 +7,7 @@ a command neither allows nor denies falls to the auto-mode classifier). They che
 import json
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -203,7 +204,13 @@ class TurnRules(unittest.TestCase):
         self.assertEqual(good["quote"], "Yes, open the PR, also merge it")
         self.assertEqual((rejected["message"], rejected["status"]), ("msg_2", "rejected"))
         self.assertIn("source", rejected["reason"])
-        self.assertEqual(os.stat(self.log).st_mode & 0o777, 0o600)
+        if os.name == "nt":  # no modes there: the access list names this user and nobody else
+            acl = subprocess.run(["icacls", str(self.log)], capture_output=True, text=True, check=True).stdout
+            entries = [line for line in acl.splitlines() if ":(" in line]
+            self.assertEqual(len(entries), 1, acl)
+            self.assertIn(f"\\{os.environ['USERNAME']}:(F)".lower(), entries[0].lower())
+        else:
+            self.assertEqual(os.stat(self.log).st_mode & 0o777, 0o600)
         self.assertIn(bridge_approval.RULE, text)
         self.assertIn("cmsg_01ABCxyz23: action: push roadmap-guard", text)
         self.assertIn("Rejected (these do NOT count)", text)

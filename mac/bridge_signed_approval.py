@@ -156,9 +156,7 @@ def trusted_keys(profile: dict) -> dict[str, bytes]:
 def use_nonce(nonce: str, exp: int, now: int) -> None:
     """Single use, across restarts: a file-locked JSON-lines store; entries past their exp are pruned (an expired token
     fails the time check before it gets here, so pruning never re-opens a nonce)."""
-    store = NONCE_STORE
-    store.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(store, os.O_RDWR | os.O_CREAT, 0o600)
+    fd = bridge_common.open_private(NONCE_STORE, os.O_RDWR | os.O_CREAT)
     with os.fdopen(fd, "r+", encoding="utf-8") as f, bridge_common.file_lock(f):
         live = []
         for line in f:

@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s mac/tests -v
 """
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -327,6 +328,20 @@ class Sweep(Parallel):
         self.sweep()
         self.assertFalse(d.exists())
 
+    def test_job_in_a_subfolder_keeps_it_and_the_log_names_it(self):
+        d = self.lane()
+        (d / "sub").mkdir()  # empty, so git does not see it
+        job = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd=d / "sub")
+        try:
+            self.sweep()
+            self.assertTrue(d.exists())
+            self.assertRegex(self.logs[-1], rf"processes still running there \(.*\b{job.pid}\b")
+        finally:
+            job.kill()
+            job.wait()
+        self.sweep()
+        self.assertFalse(d.exists())
+
     def test_linux_reads_proc_and_keeps_it_when_it_cannot(self):
         proc = Path(tempfile.mkdtemp(dir=ROOT))
         for pid in (os.getpid(), 4242):
@@ -334,8 +349,10 @@ class Sweep(Parallel):
         (proc / str(os.getpid()) / "cwd").symlink_to("/")
         d = self.lane()
         cwd = proc / "4242" / "cwd"
+        readlink = os.readlink  # Windows, where this test runs too, answers \\\\?\\C:\\...
         with mock.patch.object(bridge_lanes, "sys", SimpleNamespace(platform="linux")), \
-                mock.patch.object(bridge_lanes, "PROC", proc):
+                mock.patch.object(bridge_lanes, "PROC", proc), \
+                mock.patch.object(bridge_lanes.os, "readlink", lambda p: readlink(p).removeprefix("\\\\?\\")):
             cwd.symlink_to(d / "sub")
             self.assertEqual(bridge_lanes._in_use(d), "4242")
             self.sweep()

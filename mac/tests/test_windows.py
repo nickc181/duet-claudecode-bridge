@@ -6,19 +6,25 @@ import ast
 import io
 import os
 import sys
+import tempfile
 import tomllib
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 from unittest import mock
 
 import test_policy  # first: it puts mac/ on sys.path
 import test_fleet
 import test_restart
 
+import bridge_common
+import bridge_lanes
 import bridge_turns
+import bridge_windows
 
 ROOT = Path(__file__).resolve().parents[2]
+REAL_CWDS = bridge_windows.process_cwds
 SOURCES = [*(ROOT / "mac").glob("*.py"), ROOT / "mac" / "tools" / "duet-policy", *(ROOT / "lite" / "mac").glob("*.py")]
 
 
@@ -125,6 +131,204 @@ class PathsInText(unittest.TestCase):
     def test_only_windows_uses_the_windows_pattern(self):
         want = bridge_turns.WINDOWS_PATH_RE if sys.platform == "win32" else bridge_turns.POSIX_PATH_RE
         self.assertIs(bridge_turns.PATH_RE, want)
+
+
+def Utf16(n: int):
+    """ctypes.create_unicode_buffer as it is on Windows."""
+    class Buffer(bridge_windows.ctypes.c_uint16 * n):
+        def __getitem__(self, i):
+            return "".join(map(chr, super().__getitem__(i)))
+    return Buffer()
+
+
+class InUse(unittest.TestCase):
+    """bridge_windows.in_use with stand-ins for the system calls. test_parallel_repo.Sweep uses the real ones on Windows."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="duet-in-use-")).resolve()
+        self.lane = self.dir / "lane"
+        (self.lane / "sub").mkdir(parents=True)
+        (self.lane / "sub" / "f").write_text("x", encoding="utf-8")
+        self.cwds, self.errors, self.asked = {os.getpid(): os.getcwd()}, {}, []
+        for p in (mock.patch.object(bridge_windows, "process_cwds", lambda: self.cwds),
+                  mock.patch.object(bridge_windows, "_open_error", self.open_error)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def open_error(self, path):
+        self.asked.append(path.removeprefix("\\\\?\\"))
+        return self.errors.get(self.asked[-1], 0)
+
+    def test_nobody_there(self):
+        self.cwds[42] = str(self.dir / "lane-2")
+        self.assertEqual(bridge_windows.in_use(self.lane), "")
+        self.assertEqual(sorted(self.asked), sorted(str(p) for p in (self.lane, self.lane / "sub", self.lane / "sub" / "f")))
+
+    def test_a_working_folder_inside(self):
+        self.cwds.update({42: str(self.lane), 43: str(self.lane / "sub") + os.sep, 44: str(self.dir)})
+        self.assertEqual(bridge_windows.in_use(self.lane), "42, 43")
+
+    def test_something_held_open(self):
+        self.errors[str(self.lane / "sub" / "f")] = bridge_windows.SHARING_VIOLATION
+        self.assertIn(str(self.lane / "sub" / "f"), bridge_windows.in_use(self.lane))
+
+    def test_what_cannot_be_told_keeps_it(self):
+        self.errors[str(self.lane / "sub")] = 5  # access denied
+        self.assertRegex(bridge_windows.in_use(self.lane), "^unknown: ")
+        self.errors.clear()
+        for cwds in ({}, {42: "x"}, {os.getpid(): str(self.dir)}, {os.getpid(): ""}):  # this process missing or misread
+            with mock.patch.object(bridge_windows, "process_cwds", return_value=cwds):
+                self.assertRegex(bridge_windows.in_use(self.lane), "^unknown: ", cwds)
+        self.cwds[42] = "\\\\?\\PIPE\\"
+        self.assertRegex(bridge_windows.in_use(self.lane), "^unknown: 42")
+        with mock.patch.object(bridge_windows, "process_cwds", side_effect=OSError("no")):
+            self.assertEqual(bridge_windows.in_use(self.lane), "unknown: no")
+
+    def test_reads_the_working_folder_from_a_process(self):
+        text = "C:\\code\\é\\".encode("utf-16-le")
+        memory = {(0x7000 + 0x20, 8): (0x9000).to_bytes(8, "little"), (0xA000, len(text)): text,
+                  (0x9000 + 0x38, 16): len(text).to_bytes(2, "little") + bytes(6) + (0xA000).to_bytes(8, "little")}
+
+        def query(process, kind, basic, size, _):
+            basic[1] = peb
+            return 0
+        with mock.patch.object(bridge_windows, "_dlls", return_value=(None, SimpleNamespace(NtQueryInformationProcess=query))), \
+                mock.patch.object(bridge_windows, "_read", lambda process, address, size: memory[address, size]):
+            peb = 0x7000
+            self.assertEqual(bridge_windows._cwd(5), "C:\\code\\é\\")
+            peb = None  # a system process without one
+            self.assertIsNone(bridge_windows._cwd(5))
+
+    def test_a_process_that_cannot_be_read_counts_only_while_it_runs(self):
+        k = mock.Mock()
+        k.OpenProcess.side_effect = lambda access, inherit, pid: pid
+        for code, ends in ((0, False), (bridge_windows.STILL_ACTIVE, True)):
+            def exit_code(process, out, code=code):
+                out._obj.value = code
+                return 1
+            k.GetExitCodeProcess.side_effect = exit_code
+            with mock.patch.object(bridge_windows, "_dlls", return_value=(k, None)), \
+                    mock.patch.object(bridge_windows, "_pids", return_value=[2, 3]), \
+                    mock.patch.object(bridge_windows, "_cwd", side_effect=["C:\\x", OSError("gone")]):
+                if ends:
+                    self.assertRaises(OSError, REAL_CWDS)
+                else:
+                    self.assertEqual(REAL_CWDS(), {2: "C:\\x"})
+
+    def test_a_process_that_cannot_be_opened(self):
+        """Left out only when held_open is sure to see its working folder."""
+        k = mock.Mock()
+        k.OpenProcess.return_value = None
+        device = "\\Device\\HarddiskVolume3\\"
+        files = {"svc.exe": b"MZ..KERNEL32.dll..", "bash.exe": b"MZ..msys-2.0.dll..", "ls.exe": b"MZ..CYGWIN1.DLL.."}
+        for name, data in files.items():
+            (self.dir / name).write_bytes(data)
+        real_open = open
+
+        def fake_open(path, mode):
+            self.assertTrue(path.startswith(("\\\\?\\GLOBALROOT" + device, "\\\\?\\GLOBALROOT\\SystemRoot\\")), path)
+            return real_open(self.dir / path.rsplit("\\", 1)[1], mode)
+        for program, sure in ((device + "svc.exe", True), ("\\SystemRoot\\svc.exe", True), ("", True), (None, True), (device + "bash.exe", False),
+                              (device + "ls.exe", False), (device + "missing.exe", False),
+                              ("\\Device\\Mup\\host\\share\\svc.exe", False), (OSError("hidden"), False)):
+            bridge_windows._like_git_bash.cache_clear()
+            with mock.patch.object(bridge_windows, "_dlls", return_value=(k, None)), \
+                    mock.patch.object(bridge_windows, "_pids", return_value=[7]), \
+                    mock.patch.object(bridge_windows, "_program", side_effect=[program]), \
+                    mock.patch.object(bridge_windows, "open", fake_open, create=True):
+                if sure:
+                    self.assertEqual(REAL_CWDS(), {}, program)
+                else:
+                    self.assertRaises(OSError, REAL_CWDS)
+        bridge_windows._like_git_bash.cache_clear()
+
+    def test_reads_the_program_of_any_process(self):
+        answer, status = "\\Device\\HarddiskVolume3\\é\\x.exe", 0
+
+        def query(kind, ask, size, _):
+            self.assertEqual((kind, ask[0], ask[1] >> 16 & 0xFFFF), (88, 7, 2 * 32766 - 2))
+            raw = answer.encode("utf-16-le")
+            bridge_windows.ctypes.memmove(ask[2], raw, len(raw))
+            ask[1] = ask[1] & ~0xFFFF | len(raw)
+            return status
+        n = SimpleNamespace(NtQuerySystemInformation=query)
+        # A wchar_t has two bytes on Windows and four here.
+        wide = mock.patch.object(bridge_windows.ctypes, "create_unicode_buffer", lambda n: Utf16(n))
+        with mock.patch.object(bridge_windows, "_dlls", return_value=(None, n)), wide:
+            self.assertEqual(bridge_windows._program(7), answer)
+            answer = "Registry"
+            self.assertEqual(bridge_windows._program(7), "")
+            status = bridge_windows.NO_SUCH_PROCESS
+            self.assertIsNone(bridge_windows._program(7))
+            status = 0xC0000022
+            self.assertRaises(OSError, bridge_windows._program, 7)
+
+    def test_the_sweep_asks_it_on_windows(self):
+        with mock.patch.object(bridge_lanes, "sys", SimpleNamespace(platform="win32")), \
+                mock.patch.object(bridge_windows, "in_use", return_value="7") as in_use:
+            self.assertEqual(bridge_lanes._in_use(self.lane), "7")
+        in_use.assert_called_once_with(self.lane)
+
+
+class StopsAndLocks(unittest.TestCase):
+    def test_a_timed_out_run_is_stopped_with_its_job(self):
+        db = test_policy.db
+        proc = mock.Mock(pid=42)
+        proc.communicate.side_effect = [db.subprocess.TimeoutExpired("claude", 1), ("", "")]
+        with mock.patch.object(db, "IS_WINDOWS", True), mock.patch.object(db.subprocess, "Popen", return_value=proc) as popen, \
+                mock.patch.object(bridge_windows, "start_in_job", return_value=9) as start, \
+                mock.patch.object(bridge_windows, "kill_tree") as kill, mock.patch.object(bridge_windows, "close") as close:
+            self.assertEqual(db.run_claude([], "p", ROOT, 1, "job t")[0], -1)
+        self.assertEqual(popen.call_args.kwargs["creationflags"], bridge_windows.CREATE_SUSPENDED)
+        start.assert_called_once_with(proc)
+        kill.assert_called_once_with(proc, 9)
+        close.assert_called_once_with(9)
+
+    def test_a_run_starts_only_once_it_is_in_its_job(self):
+        for resumed in (0, -1):
+            k, n, proc, order = mock.Mock(), mock.Mock(), mock.Mock(pid=42), mock.Mock()
+            order.attach_mock(k.AssignProcessToJobObject, "assign")
+            order.attach_mock(n.NtResumeProcess, "resume")
+            n.NtResumeProcess.return_value = resumed
+            with mock.patch.object(bridge_windows, "_dlls", return_value=(k, n)):
+                if resumed == 0:
+                    self.assertIs(bridge_windows.start_in_job(proc), k.CreateJobObjectW.return_value)
+                else:  # it would hang there for ever
+                    self.assertRaises(OSError, bridge_windows.start_in_job, proc)
+            self.assertEqual([c[0] for c in order.mock_calls], ["assign", "resume"])
+            self.assertEqual(proc.kill.called, resumed < 0)
+
+    def test_without_a_job_the_tree_is_stopped_by_taskkill(self):
+        for job, ended, taskkill in ((9, 1, False), (9, 0, True), (None, 1, True)):
+            k, proc = mock.Mock(), mock.Mock(pid=42)
+            k.TerminateJobObject.return_value = ended
+            with mock.patch.object(bridge_windows, "_dlls", return_value=(k, None)), \
+                    mock.patch.object(bridge_windows.subprocess, "run") as run:
+                bridge_windows.kill_tree(proc, job)
+            self.assertEqual(run.called, taskkill, (job, ended))
+            if taskkill:
+                self.assertEqual(run.call_args.args[0][1:], ["/PID", "42", "/T", "/F"])
+            proc.kill.assert_called_once_with()
+
+    def test_runner_lock_without_fcntl(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(bridge_common, "LOCK_DIR", Path(t)), \
+                mock.patch.object(bridge_common, "fcntl", None), mock.patch.object(bridge_common, "_lock_fd", []) as held, \
+                mock.patch.object(bridge_common, "msvcrt", create=True) as msvcrt:
+            self.assertTrue(bridge_common.hold_runner_lock())
+            self.assertEqual(msvcrt.locking.call_args.args[1:], (msvcrt.LK_NBLCK, 1))
+            self.assertFalse(held[0].closed, "the lock lasts as long as the file is open")
+            msvcrt.locking.side_effect = PermissionError
+            self.assertFalse(bridge_common.hold_runner_lock())
+            held[0].close()
+
+    def test_a_new_private_file_is_limited_to_this_user_on_windows(self):
+        for windows, calls in ((True, 1), (False, 0)):
+            with tempfile.TemporaryDirectory() as t, mock.patch.object(bridge_common, "IS_WINDOWS", windows), \
+                    mock.patch.object(bridge_common, "log") as log, \
+                    mock.patch.object(bridge_windows, "only_this_user", return_value="denied") as limit:
+                for _ in range(2):  # the second time it exists
+                    os.close(bridge_common.open_private(Path(t) / "a" / "f", os.O_WRONLY | os.O_CREAT))
+                self.assertEqual((limit.call_count, log.call_count), (calls, calls))
 
 
 class PathSeparator(unittest.TestCase):

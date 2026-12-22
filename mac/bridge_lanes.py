@@ -18,6 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import bridge_windows
 from bridge_common import CFG
 from bridge_turns import git_root
 
@@ -110,7 +111,7 @@ def _in_use_linux(root: str) -> str:
             cwd = os.readlink(PROC / pid / "cwd")
         except OSError:  # it ended meanwhile, or belongs to another user (lsof cannot tell either)
             continue
-        if cwd == root or cwd.startswith(root + "/"):
+        if cwd == root or cwd.startswith(root + os.sep):
             pids.append(pid)
     return ", ".join(pids)
 
@@ -119,6 +120,8 @@ def _in_use(d: Path) -> str:
     """Pids of processes whose working folder is inside d (a detached job outlives its session), '' when none."""
     if sys.platform.startswith("linux"):
         return _in_use_linux(os.path.realpath(d))
+    if sys.platform == "win32":
+        return bridge_windows.in_use(d)
     try:
         r = subprocess.run(["/usr/sbin/lsof", "-w", "-a", "-d", "cwd", "-Fpn"], capture_output=True, encoding="utf-8", errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:

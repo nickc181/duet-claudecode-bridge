@@ -48,7 +48,8 @@ class Identity(unittest.TestCase):
         self.assertTrue(all(Path(f).parent == p["dir"] for f in p["files"]))
 
     def test_default_log_unchanged_without_state_dir(self):
-        self.assertTrue(probe("")["log"].endswith("Library/Logs/duet-bridge.log"))
+        want = "AppData/Local/duet-bridge/duet-bridge.log" if db.IS_WINDOWS else "Library/Logs/duet-bridge.log"
+        self.assertEqual(Path(probe("")["log"]), Path.home() / want)
 
     def test_runner_id_and_state_dir(self):
         state = Path(tempfile.mkdtemp(prefix="duet-state-")) / "runner-b"

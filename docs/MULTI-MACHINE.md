@@ -29,7 +29,7 @@ day of calls against the pre-routing Mailbox, byte for byte).
   map, in-flight ledger, read-only MCP file, report outbox, continue-mode state, event state and turn log, and (when
   set) the default log file. Two runners on one machine each get their own config file (`DUET_BRIDGE_CONFIG`) with
   their own `runner_id` and `state_dir`. The signed-approval nonce store and approvals log stay at their shared paths.
-- `serve` holds an flock per runner_id (`$TMPDIR/duet-bridge-runners/<id>.lock`): a second process with the same id
+- `serve` holds a file lock per runner_id (`$TMPDIR/duet-bridge-runners/<id>.lock`, on Windows under `%TEMP%`): a second process with the same id
   refuses to start. Each process also sends a random `instance` nonce, so the Worker flags two live processes that
   share one id (`duplicate: true`).
 - On Linux, free memory comes from `/proc/meminfo` (MemAvailable of MemTotal).

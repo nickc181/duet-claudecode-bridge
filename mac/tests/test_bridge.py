@@ -6,6 +6,7 @@ The module is loaded from duet-bridge.py with a throwaway config, so nothing tou
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -188,15 +189,29 @@ class Watchdog(unittest.TestCase):
 class JobTimeout(unittest.TestCase):
     def test_timeout_kills_process_group(self):
         """A job's grandchild must die with it: run a stand-in claude that starts a long sleep, then times out."""
-        fake = TMP / "fake-claude"
         pidfile = TMP / "child.pid"
-        fake.write_text(f"#!/bin/sh\nsleep 300 &\necho $! > {pidfile}\nwait\n")
-        fake.chmod(0o755)
+        if db.IS_WINDOWS:  # a .cmd, as an npm-installed claude is; the program between it and the sleeper has ended
+            fake, seconds = TMP / "fake-claude.cmd", 10
+            sleeper = "import time; time.sleep(300)"
+            between = ("import subprocess, sys; n = subprocess.DEVNULL; print(subprocess.Popen("
+                       f"[sys.executable, '-c', {sleeper!r}], stdin=n, stdout=n, stderr=n).pid)")
+            (TMP / "fake-claude.py").write_text(
+                "import pathlib, subprocess, sys, time\n"
+                f"out = subprocess.run([sys.executable, '-c', {between!r}], capture_output=True, text=True).stdout\n"
+                f"pathlib.Path({str(pidfile)!r}).write_text(out)\ntime.sleep(300)\n", encoding="utf-8")
+            fake.write_text(f'@"{sys.executable}" "{TMP / "fake-claude.py"}"\n', encoding="utf-8")
+        else:
+            fake, seconds = TMP / "fake-claude", 1
+            fake.write_text(f"#!/bin/sh\nsleep 300 &\necho $! > {pidfile}\nwait\n")
+            fake.chmod(0o755)
         with mock.patch.object(db, "CLAUDE", str(fake)):
-            rc, _, err = db.run_claude([], "prompt", TMP, 1, "job t")
+            rc, _, err = db.run_claude([], "prompt", TMP, seconds, "job t")
         self.assertEqual(rc, -1)
         child = int(pidfile.read_text(encoding="utf-8"))
         time.sleep(0.2)
+        if db.IS_WINDOWS:  # os.kill(pid, 0) would send Ctrl+C there
+            self.assertFalse(db.alive(child))
+            return
         with self.assertRaises(ProcessLookupError):
             os.kill(child, 0)
 

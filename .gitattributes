@@ -1,0 +1,2 @@
+# A Bash script that Claude Code's shell also runs on Windows (Git Bash): git must not give it CRLF line ends there.
+mac/tools/duet-delete-branch text eol=lf

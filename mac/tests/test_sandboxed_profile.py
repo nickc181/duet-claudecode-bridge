@@ -25,6 +25,9 @@ SANDBOXED = profile("sandboxed")
 O = EXAMPLE["workspace_work_overrides"]["sandboxed"]
 WRAPPER = Path(__file__).resolve().parents[1] / "tools" / "duet-delete-branch"
 ABS_WRAPPER = "/home/example/tools/duet-bridge/mac/tools/duet-delete-branch"
+# Windows cannot start a script itself. Claude Code's shell there is Git's Bash; plain "bash" may be the one of WSL.
+GIT_BASH = [str(Path(subprocess.run(["git", "--exec-path"], capture_output=True, text=True, check=True).stdout.strip())
+                .parents[2] / "bin" / "bash.exe")] if os.name == "nt" else []
 WITHOUT_SANDBOXED = copy.deepcopy(EXAMPLE)
 del WITHOUT_SANDBOXED["workspace_work_overrides"]["sandboxed"]
 
@@ -156,7 +159,7 @@ class Wrapper(unittest.TestCase):
         return subprocess.run(["git", *args], cwd=cwd or self.work, env=self.env, check=True, capture_output=True, text=True)
 
     def run_wrapper(self, *args, cwd=None):
-        return subprocess.run([str(WRAPPER), *args], cwd=cwd or self.work, env=self.env, capture_output=True, text=True)
+        return subprocess.run([*GIT_BASH, str(WRAPPER), *args], cwd=cwd or self.work, env=self.env, capture_output=True, text=True)
 
     def remote_branches(self):
         out = self.git("ls-remote", "--heads", "origin").stdout

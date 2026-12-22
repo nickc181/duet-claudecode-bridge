@@ -40,7 +40,7 @@ The project is called duet-claudecode-bridge, but the names an install already u
 | Path | What it is |
 |---|---|
 | `worker/` | The Cloudflare Worker: OAuth sign-in (`src/authorize.ts`), MCP tools (`src/mcp.ts`, `src/catalog.ts`), the Mac's private API (`src/bridge.ts`), the mailbox Durable Object (`src/mailbox.ts`, `src/readers.ts`). Config template: `wrangler.example.jsonc`. |
-| `mac/` | The runner (`duet-bridge.py` and `bridge_*.py`), the `duet-code` launcher, `install.sh` (launchd), `config.example.toml`, `launchd/` (plist template), `tools/duet-delete-branch`, `tests/`. |
+| `mac/` | The runner (`duet-bridge.py` and `bridge_*.py`), the `duet-code` launcher, `install.sh` (launchd), `config.example.toml`, `launchd/` (plist template), `tools/duet-delete-branch` (a Bash script for Claude Code's own shell; on Windows that must be Git Bash), `tests/`. |
 | `channel/` | The Claude Code channel for live windows, and its Stop hook. |
 | `windows/` | Windows launchers and config template (the runner itself is shared). |
 | `scripts/` | `check-no-personal-data.sh`, an optional pre-commit guard. |
