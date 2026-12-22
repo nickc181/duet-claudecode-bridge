@@ -14,8 +14,11 @@
 
 - Relayed and signed approvals accept only a Duet chat message id (`cmsg_...`) as the source; any `letters_...` id was
   accepted before. Update the Worker and the runner together.
-- An `OWNER-APPROVAL` block that is quoted (`>`) no longer counts. Quoted and look-alike headers (other case or
-  separator, markdown) are logged as rejected.
+- An `OWNER-APPROVAL` text block counts only when the header stands alone at the very start of its line, outside a code
+  fence, and no line of the block is quoted (`>`). Quoted, indented, fenced and look-alike blocks, and fields with control
+  characters or unusual line breaks, are logged as rejected with the reason. A code fence that is never closed runs to the
+  end of the message.
+- The turn's prompt names only the reason for a rejected text block; what the block says stays in the log.
 
 ### Additions
 

@@ -252,7 +252,7 @@ class Channel(unittest.TestCase):
 
     def test_malformed_reason_wins_over_channel(self):
         text = self.rules(CH_BLOCK.replace("cmsg_01ABCxyz23", "nope"))
-        self.assertIn("source must be a Duet chat message id", text)
+        self.assertIn("bad source id: must be cmsg_", text)
 
     def test_other_workspaces_need_no_channel(self):
         for w in ("docs", "trusted", "newproj"):

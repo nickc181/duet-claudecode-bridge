@@ -234,7 +234,7 @@ class Turns(Base):
         self.assertIn(sa.RULE_SIGNED, text)
         self.assertIn('- signed approval cmsg_0123456789abcdefXYZ: action: push feat/x and open a PR | quote: '
                       '"Yes, go ahead: push feat/x and open the PR."', text)
-        self.assertIn("- text block (source cmsg_0123456789): text approvals disabled", text)
+        self.assertIn("- text block: text approvals disabled", text)
         self.assertNotIn("- text approval", text)
         self.assertEqual(scope, ["Bash(gh release create v1.0.0)", "Edit(/tmp/approved-file.txt)"])
         text_lines = [x for x in self.lines() if "kind" not in x]
