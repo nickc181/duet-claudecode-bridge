@@ -8,6 +8,7 @@ Run: python3 -m unittest discover -s mac/tests -v
 """
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -21,6 +22,7 @@ from test_work_workspaces import flag_values
 import bridge_signed_approval as sa
 
 COUNTS, NONE = "Counting this turn", "No approval counts this turn"
+REAL_RUN = subprocess.run     # the tests replace it
 SCOPE = "Bash(gh release create v1.0.0)"
 TEXT = 'OWNER-APPROVAL\nsource: cmsg_0123456789\naction: push feat/y\nquote: "yes push feat/y"'
 
@@ -228,9 +230,24 @@ class FollowUp(Base):
         for rc, text, want in ((0, "  --system-prompt-snapshot <on|off>  Record", True), (0, "  --resume", False), (1, "", True)):
             with mock.patch.object(db.subprocess, "run", return_value=subprocess.CompletedProcess([], rc, text, "")):
                 self.assertEqual(db.snapshot_supported(), want)
-        for e in (FileNotFoundError(), subprocess.TimeoutExpired("claude", 30)):
+        # Nothing readable is "cannot tell", not "missing".
+        for text in (None, "", "\ufffd\ufffd\ufffd", "\x00-\x00-\x00r\x00e\x00s\x00u\x00m\x00e"):
+            with mock.patch.object(db.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text, "")):
+                self.assertTrue(db.snapshot_supported(), repr(text))
+        for e in (FileNotFoundError(), subprocess.TimeoutExpired("claude", 30),
+                  UnicodeDecodeError("cp932", b"\x94", 0, 1, "illegal multibyte sequence")):
             with mock.patch.object(db.subprocess, "run", side_effect=e):
                 self.assertTrue(db.snapshot_supported())
+
+    def test_the_help_is_read_as_utf_8_whatever_the_computer_uses(self):
+        """A stand-in claude prints UTF-8 that cp932 cannot decode, and the runner's own code page is cp932."""
+        for option, want in (("--system-prompt-snapshot", True), ("", False)):
+            code = f"import sys; sys.stdout.buffer.write('--resume \u2014 \u201cx\u201d {option}'.encode())"
+
+            def run(cmd, **kw):
+                return REAL_RUN([sys.executable, "-c", code], **{"encoding": "cp932", **kw})
+            with mock.patch.object(db.subprocess, "run", side_effect=run):
+                self.assertEqual(db.snapshot_supported(), want)
 
     def test_serve_checks_at_start_and_logs_one_clear_error(self):
         class Stop(Exception):
@@ -258,6 +275,16 @@ class FollowUp(Base):
                 self.go(self.plain())                               # and the session still works
             with self.without_the_option("  --system-prompt-snapshot <on|off>"):       # updated, no restart
                 self.assertCounts(self.go(self.plain(body=TEXT)))
+
+    def test_without_the_option_a_closed_session_is_refused_with_a_reason_that_fits(self):
+        s = {**session("example"), "claude_id": "c1", "turns": 1}
+        with mock.patch.object(db, "SNAPSHOT_OK", [False]), mock.patch.dict(db.CFG, cfg("both"), clear=True), \
+                self.without_the_option():
+            self.go(self.plain(), n=0)
+            self.claude.rows.clear()
+            ok, reply, _ = db.run_turn(s, [self.plain()])
+            self.assertFalse(ok)
+            self.assertIn("was closed", reply)
 
     def test_without_the_option_a_first_turn_approval_does_not_carry_over(self):
         s = {**session("example"), "claude_id": "c1", "turns": 1}

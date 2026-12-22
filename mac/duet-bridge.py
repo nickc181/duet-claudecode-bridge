@@ -196,18 +196,21 @@ def ledger_drop(bridge_id: str) -> None:
 
 SNAPSHOT = "--system-prompt-snapshot"
 SNAPSHOT_OK = [True]    # set at start (cmd_serve) and looked at again before a turn is refused, so an update needs no restart
-NO_SNAPSHOT = (f"The Claude Code on this Mac has no {SNAPSHOT} option, so this work session cannot take a follow-up turn that "
-               "changes its approvals. The turn was not run. Update Claude Code on the Mac (`claude update`), then send the "
-               "message again, with a new approval if it had one.")
+NO_SNAPSHOT = (f"The Claude Code on this computer has no {SNAPSHOT} option, so this work session cannot take this follow-up "
+               "turn: its approvals differ from the last turn's, or its background session was closed (it was quiet for a "
+               "while). The turn was not run. Update Claude Code there (`claude update`), then send the message again, with a "
+               "new approval if it had one. Or start a new session.")
 
 
 def snapshot_supported() -> bool:
-    """Whether the installed Claude Code has the option. If it cannot be asked, yes: the launch then says what is wrong."""
+    """Whether the installed Claude Code has the option. If that cannot be told, yes: the launch then says what is wrong.
+    The help is UTF-8 whatever the computer's own code page is; without --resume in it, it is not a help text we can read."""
     try:
-        r = subprocess.run([CLAUDE, "--help"], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
+        r = subprocess.run([CLAUDE, "--help"], capture_output=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, ValueError, subprocess.SubprocessError):
         return True
-    return r.returncode != 0 or SNAPSHOT in r.stdout
+    text = r.stdout or ""
+    return r.returncode != 0 or "--resume" not in text or SNAPSHOT in text
 
 
 def launch_bg(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Path,
@@ -667,8 +670,8 @@ def cmd_serve(_args) -> int:
         f"timeouts read {CFG.get('timeout_secs', 1800)}s, work {CFG.get('work_timeout_secs', 3600)}s)")
     SNAPSHOT_OK[0] = snapshot_supported()
     if not SNAPSHOT_OK[0]:
-        log(f"serve: ERROR: this Claude Code has no {SNAPSHOT} option. Work follow-up turns that change a session's approvals "
-            "will be refused until it is updated (`claude update`).")
+        log(f"serve: ERROR: this Claude Code has no {SNAPSHOT} option. Work follow-up turns that change a session's approvals, "
+            "or whose background session was closed, will be refused until it is updated (`claude update`).")
     _last_tick[0] = time.time()
     threading.Thread(target=watchdog, daemon=True).start()
     running = reconcile(pool)  # {future: (kind, id)}; kind is work, read or job

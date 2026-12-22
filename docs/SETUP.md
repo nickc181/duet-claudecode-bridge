@@ -15,7 +15,8 @@ Get the code first: `git clone https://github.com/nickc181/duet-claudecode-bridg
 - Node.js 20 or later for the Worker tooling. Node 22.18+ or 24 also runs the unit tests without installing anything.
 - A Cloudflare account (the free plan is enough) and a claude.ai plan with Claude Duet and custom connectors.
 - A Claude Code that has the `--system-prompt-snapshot` option (`claude --help` lists it; checked with 2.1.354). Follow-up
-  work turns that change a session's approvals need it; without it the runner logs an error at start and refuses them.
+  work turns that change a session's approvals, or whose background session was closed, need it; without it the runner
+  logs an error at start and refuses them.
 - macOS. Windows 10/11 also works with the scripts in `windows/`. Background sessions there are less tested.
 
 ## 1. Deploy the Worker
