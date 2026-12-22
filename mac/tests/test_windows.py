@@ -5,15 +5,18 @@ Run: python3 -m unittest discover -s mac/tests -v
 import ast
 import io
 import os
+import sys
 import tomllib
 import unittest
 from contextlib import redirect_stderr
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 import test_policy  # first: it puts mac/ on sys.path
 import test_fleet
 import test_restart
+
+import bridge_turns
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = [*(ROOT / "mac").glob("*.py"), ROOT / "mac" / "tools" / "duet-policy", *(ROOT / "lite" / "mac").glob("*.py")]
@@ -55,6 +58,73 @@ class Encoding(unittest.TestCase):
         with mock.patch.object(db.subprocess, "Popen") as popen, self.assertRaises(UnicodeEncodeError):
             db.run_claude([], "bad \ud800 text", ROOT, 10, "job t")
         self.assertFalse(popen.called)
+
+
+class PathsInText(unittest.TestCase):
+    """The paths found in a task decide which repo a work turn takes."""
+    BOTH = (  # text, what macOS and Linux find, what Windows finds
+        ("Repo: ~/code/proj, then (~/b).", ["~/code/proj,", "~/b)."], None),
+        ("/a/b first\n/c second", ["/a/b", "/c"], None),
+        ("`/a/x.py` '/b' \"/c\" [/d] </e> k=/f key:/g", ["/a/x.py", "/b", "/c", "/d]", "/e", "/f", "/g"], None),
+        ("a/b ./c ../d x~/e /", [], None),
+        ("~/ alone, ~ and ~user/x", ["~/"], None),
+        ("see https://example.com/a/b", ["//example.com/a/b"], []),
+        ("file:///a/b", ["///a/b"], []),
+        ("Repo: C:/code/proj", ["/code/proj"], ["C:/code/proj"]),
+        (r"Repo: C:\code\proj\x.py, d:\y", [], [r"C:\code\proj\x.py,", r"d:\y"]),
+        (r"`C:\a b` (C:\c) x=C:\d", [], ["C:\\a", r"C:\c)", r"C:\d"]),
+        (r"~\code\proj", [], [r"~\code\proj"]),
+        (r"C:\a/b/c.py", [], [r"C:\a/b/c.py"]),
+        (r"abC:\x C: C:x \\server\share", [], []),
+        (r"/\host\share", [r"/\host\share"], []),
+        (r"/\?\UNC\host\share", [r"/\?\UNC\host\share"], []),
+        (r"/\.\pipe\x", [r"/\.\pipe\x"], []),
+        (r"\\host\share", [], []),
+        ("//host/share", ["//host/share"], []),
+        (r"(\\?\UNC\host\share) \/host/share", [], []),
+    )
+
+    def test_posix_matches_are_the_same_as_before_windows_paths_were_added(self):
+        for text, posix, _ in self.BOTH:
+            self.assertEqual(bridge_turns.POSIX_PATH_RE.findall(text), posix, text)
+
+    def test_windows_matches(self):
+        for text, posix, windows in self.BOTH:
+            self.assertEqual(bridge_turns.WINDOWS_PATH_RE.findall(text), posix if windows is None else windows, text)
+
+    def test_no_path_from_a_task_reaches_a_server_or_a_device_on_windows(self):
+        for raw, want in ((r"C:\code\x", r"C:\code\x"), ("d:/x", "d:/x"), ("/code/x", "C:/code/x"),
+                          ("/??/UNC/host/share", "C:/??/UNC/host/share"),  # \??\ without the drive is a device path
+                          (r"/\host\share", r"C:/\host\share"), ("//host/share", "C://host/share"),
+                          (r"\\host\share", None), (r"\\?\UNC\host\share", None), (r"\\.\pipe\x", None),
+                          (r"\??\UNC\host\share", None), (r"\/host/share", None), ("x", None), ("", None)):
+            got = bridge_turns.on_a_drive(raw, "C:")
+            self.assertEqual(got, want, raw)
+            if got:
+                self.assertRegex(str(PureWindowsPath(got)), r"^[A-Za-z]:\\")
+        self.assertIsNone(bridge_turns.on_a_drive("/x", r"\\srv\share"), "the runner's own folder is on a server")
+
+    def test_place_looks_up_only_drive_paths_on_windows(self):
+        seen = []
+        text = r"\\h\s /\h\s /\?\UNC\h\s /\.\pipe\x //h/s https://h/s /??/UNC/h/s C:\code\x"
+
+        def look(path):
+            seen.append(str(path))
+            return True
+        with mock.patch.object(bridge_turns, "IS_WINDOWS", True), \
+                mock.patch.object(bridge_turns, "PATH_RE", bridge_turns.WINDOWS_PATH_RE), \
+                mock.patch.object(bridge_turns.os, "getcwd", return_value="C:\\run"), \
+                mock.patch.object(bridge_turns.Path, "exists", look), \
+                mock.patch.object(bridge_turns.Path, "is_file", return_value=False), \
+                mock.patch.object(bridge_turns, "locate", return_value=None) as locate:
+            bridge_turns.place(text, "FB")
+        looked = [p.removeprefix("./") for p in seen + [str(c.args[0]) for c in locate.call_args_list]]  # ./C:/x off Windows
+        self.assertTrue(looked)
+        self.assertEqual([p for p in looked if not p.startswith("C:")], [])
+
+    def test_only_windows_uses_the_windows_pattern(self):
+        want = bridge_turns.WINDOWS_PATH_RE if sys.platform == "win32" else bridge_turns.POSIX_PATH_RE
+        self.assertIs(bridge_turns.PATH_RE, want)
 
 
 class PathSeparator(unittest.TestCase):

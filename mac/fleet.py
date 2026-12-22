@@ -164,6 +164,11 @@ def workspaces() -> dict[str, str]:
     return {name: str(Path(p).expanduser()) for name, p in bc.CFG.get("workspaces", {}).items()}
 
 
+def slashed(path: str) -> str:
+    """path with / between folders, so prefixes compare: Windows paths come with either slash. Unchanged elsewhere."""
+    return path.replace("\\", "/") if bc.IS_WINDOWS else path
+
+
 def workspace_of(cwd: str | None, spaces: dict[str, str] | None = None, repo: str | None = None) -> str | None:
     """The workspace whose folder holds cwd, the longest match winning (case-insensitive, as macOS paths are:
     ~/code/My-App and ~/code/my-app are one); else the workspace whose folder is the main checkout of
@@ -171,9 +176,9 @@ def workspace_of(cwd: str | None, spaces: dict[str, str] | None = None, repo: st
     if not cwd:
         return None
     spaces = workspaces() if spaces is None else spaces
-    low, best = cwd.lower(), None
+    low, best = slashed(cwd).lower(), None
     for name, root in spaces.items():
-        root = root.rstrip("/").lower()
+        root = slashed(root).rstrip("/").lower()
         if (low == root or low.startswith(root + "/")) and (best is None or len(root) > len(best[1])):
             best = (name, root)
     if best:
@@ -209,9 +214,9 @@ def repo_of(cwd: str | None, con=None) -> str | None:
         root = git_root(here)
         repo = Path(root).name if root else None
     if repo is None:
-        lanes = str(LANES) + "/"
-        if cwd.startswith(lanes):
-            repo = cwd[len(lanes):].split("/")[0] or None
+        lanes, at = slashed(str(LANES)) + "/", slashed(cwd)
+        if at.startswith(lanes):
+            repo = at[len(lanes):].split("/")[0] or None
     _repo_mem[cwd] = repo
     if con is not None and (repo is not None or Path(cwd).is_dir() is False):
         con.execute("INSERT OR REPLACE INTO repo_cache(cwd, repo) VALUES(?, ?)", (cwd, repo))
@@ -924,10 +929,11 @@ def cmd_serve(port: int = PORT) -> int:
 
 
 def cmd_scan() -> int:
-    try:
-        os.nice(10)
-    except OSError:
-        pass
+    if hasattr(os, "nice"):  # not on Windows
+        try:
+            os.nice(10)
+        except OSError:
+            pass
     con = connect()
     r = scan(con)
     print(json.dumps(r))

@@ -24,7 +24,8 @@ jobs:
       - if: runner.os == 'Windows'  # it has no time zone data of its own; windows/setup.ps1 installs this too
         run: python3 -m pip install tzdata
       - run: python3 -m unittest discover -s mac/tests
-      - run: python3 -m unittest discover -s lite/mac/tests
+      - if: ${{ !cancelled() }}  # also after a failure above, which still fails the job
+        run: python3 -m unittest discover -s lite/mac/tests
 
   worker-tests:
     runs-on: ubuntu-latest

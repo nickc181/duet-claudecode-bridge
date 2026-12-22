@@ -221,7 +221,7 @@ class DirKey(unittest.TestCase):
         self.assertEqual(self.key(str(self.base / "link")), str(self.repo))
 
     def test_tilde_is_expanded(self):
-        with mock.patch.dict("os.environ", {"HOME": str(self.base)}):
+        with mock.patch.dict("os.environ", {"HOME": str(self.base), "USERPROFILE": str(self.base)}):
             self.assertEqual(self.key("~/CaseRepo"), str(self.repo))
 
     def test_other_case_shares_the_key(self):

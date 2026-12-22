@@ -226,6 +226,18 @@ class Attribution(Base):
             self.assertEqual(fleet.repo_of(str(self.dir / "lanes" / "my-app" / "ses-1")), "my-app")
         self.assertIsNone(fleet.repo_of("/private/tmp/other-tool/x"))
 
+    def test_windows_paths_with_either_slash(self):
+        spaces = {"alpha": "C:\\code\\Alpha", "inner": "C:/code/Alpha/sub", "drive": "D:\\"}
+        with mock.patch.object(fleet.bc, "IS_WINDOWS", True), mock.patch.object(fleet, "LANES", "C:\\lanes"), \
+                mock.patch.object(fleet, "_repo_mem", {}):
+            for cwd, want in (("C:\\code\\alpha\\x", "alpha"), ("c:/code/Alpha", "alpha"), ("C:\\code\\Alpha\\sub\\y", "inner"),
+                              ("C:\\code\\AlphaBeta", None), ("D:\\x", "drive")):
+                self.assertEqual(fleet.workspace_of(cwd, spaces), want, cwd)
+            with mock.patch.object(fleet, "git_root", return_value=None):
+                self.assertEqual(fleet.repo_of("C:\\lanes\\my-app\\ses-1"), "my-app")
+        with mock.patch.object(fleet.bc, "IS_WINDOWS", False):  # a backslash is part of a name there
+            self.assertIsNone(fleet.workspace_of("C:\\code\\Alpha\\x", {"alpha": "C:/code/Alpha"}))
+
     def test_bridge_session_workspace_and_ledger_repo_win(self):
         write(self.projects / "slug" / "real-sid.jsonl", [assistant("m1", cwd=str(self.repo))])
         self.bg.write_text(json.dumps({"cid-1": "real-sid"}))
@@ -489,11 +501,20 @@ class Backfill(Base):
         self.assertIsNotNone(fleet.meta_get(self.con, "first_pass"))
 
     def test_serve_does_not_renice_itself(self):
-        with mock.patch.object(fleet.os, "nice") as nice, mock.patch.object(fleet, "make_server") as ms, \
+        with mock.patch.object(fleet.os, "nice", create=True) as nice, mock.patch.object(fleet, "make_server") as ms, \
                 mock.patch.object(fleet.threading, "Thread"), mock.patch.object(fleet, "connect"):
             ms.return_value.serve_forever.return_value = None
             fleet.cmd_serve(free_port())
         nice.assert_not_called()
+
+    def test_scan_nices_itself_where_the_system_can(self):
+        with mock.patch.object(fleet, "connect"), mock.patch.object(fleet, "scan", return_value={}), \
+                mock.patch("builtins.print"):
+            with mock.patch.object(fleet.os, "nice", create=True) as nice:
+                self.assertEqual(fleet.cmd_scan(), 0)
+                nice.assert_called_once_with(10)
+                del fleet.os.nice  # Windows has none
+                self.assertEqual(fleet.cmd_scan(), 0)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ for every worktree of one repo. With no such path, the workspace folder decides;
 When the main checkout is held, bridge_lanes.py may give the session a worktree of its own.
 """
 import json
+import ntpath
 import os
 import re
 import subprocess
@@ -22,7 +23,11 @@ from bridge_common import BG_APPROVALS, BG_MAP, _log_lock
 
 IS_WINDOWS = sys.platform == "win32"
 # An absolute or ~ path: starts after whitespace, a quote, a bracket or the line start, ends at whitespace or a quote.
-PATH_RE = re.compile(r"(?:^|(?<=[\s`'\"(\[<=:]))(~/[^\s`'\"<>]*|/[^\s`'\"<>]+)", re.M)
+POSIX_PATH_RE = re.compile(r"(?:^|(?<=[\s`'\"(\[<=:]))(~/[^\s`'\"<>]*|/[^\s`'\"<>]+)", re.M)
+# Windows also has C:\code and C:/code, and ~\code. Not //host/... (also the rest of a URL) or /\host: Windows would look
+# for that server.
+WINDOWS_PATH_RE = re.compile(r"(?:^|(?<=[\s`'\"(\[<=:]))((?:~|[A-Za-z]:)[\\/][^\s`'\"<>]*|/(?![\\/])[^\s`'\"<>]+)", re.M)
+PATH_RE = WINDOWS_PATH_RE if IS_WINDOWS else POSIX_PATH_RE
 
 
 def final_text(path: Path, offset: int) -> str:
@@ -154,7 +159,10 @@ def checkout_root(path: Path) -> str | None:
                            capture_output=True, encoding="utf-8", errors="replace", timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return r.stdout.strip() or None if r.returncode == 0 else None
+    top = r.stdout.strip() if r.returncode == 0 else ""
+    if top and IS_WINDOWS:  # git writes C:/code/x; git_root gives C:\code\x, and one folder must have one key
+        top = str(Path(top).resolve())
+    return top or None
 
 
 def locate(path: Path) -> tuple[str, str] | None:
@@ -163,12 +171,24 @@ def locate(path: Path) -> tuple[str, str] | None:
     return (repo, checkout_root(path) or repo) if repo else None
 
 
+def on_a_drive(raw: str, drive: str) -> str | None:
+    """A Windows path from a task, on a drive letter (/x is on drive, the current one); None for anything else. A network
+    or device path must never be looked up: Windows would contact the server the text names and offer it the user's
+    sign-in. The drive also keeps /??/UNC/host from being read as one."""
+    full = drive + raw if raw[:1] == "/" else raw
+    return full if re.fullmatch("[A-Za-z]:", ntpath.splitdrive(full)[0]) else None
+
+
 def place(text: str, fallback: str) -> tuple[str, str, bool]:
     """Where a session works: (repo, checkout, named). named is True when the first path in text that lies in a git
     repository decided; otherwise it is the fallback folder, unchanged when that is not in a repository."""
     seen = set()
     for m in PATH_RE.finditer(text):
         raw = m.group(1).rstrip(".,;:!?)]}*")
+        if IS_WINDOWS and not raw.startswith("~"):  # ~ is the user's own folder, wherever that is
+            raw = on_a_drive(raw, ntpath.splitdrive(os.getcwd())[0])
+            if raw is None:
+                continue
         p = Path(os.path.expanduser(raw))
         while not p.exists() and p != p.parent:  # a file the turn will create still names its repo
             p = p.parent

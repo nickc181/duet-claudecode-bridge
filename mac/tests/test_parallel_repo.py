@@ -80,7 +80,8 @@ class Place(Parallel):
         note = bridge_lanes.note({"id": "s", "repo": str(self.repo), "checkout": str(self.repo)})
         with mock.patch.object(db, "transcript", return_value=Path("x")), \
              mock.patch.object(db, "first_prompt", return_value="do it" + note):
-            self.assertEqual(db.turn_place(turn("s", "")), ("/ws/trusted", "/ws/trusted", False))
+            ws = str(Path("/ws/trusted"))
+            self.assertEqual(db.turn_place(turn("s", "")), (ws, ws, False))
 
 
 class Guard(Parallel):

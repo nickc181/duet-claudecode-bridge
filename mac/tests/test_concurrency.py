@@ -60,7 +60,7 @@ class RepoKey(unittest.TestCase):
         self.assertEqual(bridge_turns.place(f"look at /nonexistent/x then {B}/src/new.py and {A}", "FB")[0], str(B))
 
     def test_tilde_and_punctuation(self):
-        with mock.patch.dict("os.environ", {"HOME": str(REPOS)}):
+        with mock.patch.dict("os.environ", {"HOME": str(REPOS), "USERPROFILE": str(REPOS)}):
             self.assertEqual(bridge_turns.place("Repo: ~/beta, then (~/alpha).", "FB")[0], str(B))
             self.assertEqual(bridge_turns.place("`~/alpha/new_file.py`", "FB")[0], str(A))
 
@@ -74,7 +74,7 @@ class RepoKey(unittest.TestCase):
     def test_turn_place_falls_back_to_workspace_folder(self):
         with mock.patch.object(db, "transcript", return_value=None), \
              mock.patch.object(db, "workspace_dir", return_value=Path("/ws/trusted")):
-            self.assertEqual(db.turn_place(turn("s1", "do the thing"))[0], "/ws/trusted")
+            self.assertEqual(db.turn_place(turn("s1", "do the thing"))[0], str(Path("/ws/trusted")))
 
     def test_turn_place_reads_first_prompt_of_transcript(self):
         t = TMP / "conv.jsonl"
