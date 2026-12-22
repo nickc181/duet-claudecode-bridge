@@ -23,8 +23,9 @@
 - Windows: a read-only run that times out takes the programs it started with it (a job object). Where no job can be made,
   `taskkill /T` does it; that follows parent process ids, so the runner uses it only while it still holds the run's own
   process, and a program whose parent has ended can stay.
-- Windows: new approval files have only your user on their access list. If setting that fails, the runner logs it and the
-  file keeps its folder's access. Files made before this version are not changed.
+- Windows: approval files have only your user on their access list, from the moment they are made. The runner checks the
+  list at every write, corrects and logs a wrong one (files made before this version too), and tries again next time if
+  that fails.
 - Windows: `duet-delete-branch` is checked out with the line ends Bash needs. The runner does not start it: Claude Code's
   own shell does, which must be Git Bash for this script.
 - `restart-runner.py`, and `fleet.py` install, uninstall and status, say they are macOS only and stop on other systems.

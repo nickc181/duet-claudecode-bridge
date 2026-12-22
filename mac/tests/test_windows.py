@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s mac/tests -v
 import ast
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -203,8 +204,10 @@ class InUse(unittest.TestCase):
                 mock.patch.object(bridge_windows, "_read", lambda process, address, size: memory[address, size]):
             peb = 0x7000
             self.assertEqual(bridge_windows._cwd(5), "C:\\code\\é\\")
-            peb = None  # a system process without one
-            self.assertIsNone(bridge_windows._cwd(5))
+            memory[0x9000 + 0x38, 16], memory[0, 0] = bytes(16), b""  # an empty folder is no answer
+            self.assertRaises(OSError, bridge_windows._cwd, 5)
+            peb = None  # nor is a process without parameters
+            self.assertRaises(OSError, bridge_windows._cwd, 5)
 
     def test_a_process_that_cannot_be_read_is_judged_alone(self):
         """One such process (Windows has some of its own) does not hide the others; it counts only while it runs."""
@@ -327,22 +330,76 @@ class StopsAndLocks(unittest.TestCase):
             self.assertFalse(bridge_common.hold_runner_lock())
             held[0].close()
 
-    def test_only_this_user_replaces_the_whole_access_list(self):
-        with mock.patch.object(bridge_windows, "_my_sid", return_value="S-1-5-21-7"), \
-                mock.patch.object(bridge_windows, "_replace_access") as replace:
-            self.assertEqual(bridge_windows.only_this_user(Path("f")), "")
-            replace.assert_called_once_with("f", "D:P(A;;FA;;;S-1-5-21-7)")
-            replace.side_effect = OSError("denied")
-            self.assertEqual(bridge_windows.only_this_user(Path("f")), "denied")
+    def test_make_private_checks_every_time_and_says_what_it_did(self):
+        want = "D:P(A;;FA;;;S-1-5-21-7)"
+        failed = "^could not be limited to this user.*tries again: "
+        for right, create, replaced, note in (([True], None, 0, "^$"), ([False, True], None, 1, "^its access list was not"),
+                                              ([False, False], None, 1, failed), ([], OSError("denied"), 0, failed + "denied")):
+            with mock.patch.object(bridge_windows, "_my_sid", return_value="S-1-5-21-7"), \
+                    mock.patch.object(bridge_windows, "_create", side_effect=create) as make, \
+                    mock.patch.object(bridge_windows, "_has_access", side_effect=right), \
+                    mock.patch.object(bridge_windows, "_replace_access") as replace:
+                self.assertRegex(bridge_windows.make_private(Path("f")), note)
+            make.assert_called_once_with("f", want)
+            self.assertEqual(replace.call_args_list, [mock.call("f", want)] * replaced)
 
-    def test_a_new_private_file_is_limited_to_this_user_on_windows(self):
-        for windows, calls in ((True, 1), (False, 0)):
+    def test_the_whole_access_list_must_match(self):
+        a = mock.Mock()
+        a.GetNamedSecurityInfoW.return_value = 0
+        want = "D:P(A;;FA;;;LA)"  # Windows' short name for the built-in administrator
+        for has, right in ((want, True), ("D:PAI(A;;FA;;;LA)", True), ("D:AI(A;;FA;;;LA)", False), ("D:P", False),
+                           ("D:P(A;;FA;;;LA)(A;;FA;;;SY)", False), ("D:P(A;;FR;;;LA)", False), ("D:NO_ACCESS_CONTROL", False)):
+            with mock.patch.object(bridge_windows, "_security", return_value=(a, mock.Mock())), \
+                    mock.patch.object(bridge_windows, "_text", side_effect=[want, has]):
+                self.assertEqual(bridge_windows._has_access("f", "D:P(A;;FA;;;S-1-5-21-7-500)"), right, has)
+
+    def test_every_open_of_a_private_file_checks_it_on_windows(self):
+        for windows, calls in ((True, 2), (False, 0)):
             with tempfile.TemporaryDirectory() as t, mock.patch.object(bridge_common, "IS_WINDOWS", windows), \
                     mock.patch.object(bridge_common, "log") as log, \
-                    mock.patch.object(bridge_windows, "only_this_user", return_value="denied") as limit:
-                for _ in range(2):  # the second time it exists
+                    mock.patch.object(bridge_windows, "make_private", return_value="note") as private:
+                for _ in range(2):
                     os.close(bridge_common.open_private(Path(t) / "a" / "f", os.O_WRONLY | os.O_CREAT))
-                self.assertEqual((limit.call_count, log.call_count), (calls, calls))
+                self.assertEqual((private.call_count, log.call_count), (calls, calls))
+
+
+@unittest.skipUnless(sys.platform == "win32", "the real Windows calls")
+class RealWindows(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="duet-real-")).resolve()
+
+    def test_an_ordinary_program_blocks_the_deletion_of_its_working_folder(self):
+        """What bridge_windows leaves to held_open: a process it cannot look into."""
+        sub = self.dir / "a" / "sub"
+        sub.mkdir(parents=True)
+        self.assertEqual(bridge_windows.held_open(str(self.dir)), "")
+        job = subprocess.Popen([sys.executable, "-c", "import time; print('up', flush=True); time.sleep(60)"], cwd=sub,
+                               stdout=subprocess.PIPE)
+        try:
+            job.stdout.readline()  # it opens its working folder while it starts
+            self.assertEqual(bridge_windows.held_open(str(self.dir)), str(sub))
+            self.assertRaises(PermissionError, sub.rmdir)
+        finally:
+            job.kill()
+            job.communicate()
+        self.assertEqual(bridge_windows.held_open(str(self.dir)), "")
+        sub.rmdir()
+
+    def test_private_from_the_start_and_corrected_later(self):
+        def entries(path):
+            acl = subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout
+            return [line for line in acl.splitlines() if ":(" in line]
+        new, old = self.dir / "new", self.dir / "old"
+        bridge_windows._create(str(new), f"D:P(A;;FA;;;{bridge_windows._my_sid()})")
+        self.assertEqual(len(entries(new)), 1, entries(new))
+        self.assertEqual(bridge_windows.make_private(new), "")
+        old.write_text("kept", encoding="utf-8")
+        subprocess.run(["icacls", str(old), "/grant", "*S-1-5-32-545:R"], capture_output=True, check=True)  # Users
+        self.assertGreater(len(entries(old)), 1)
+        self.assertRegex(bridge_windows.make_private(old), "^its access list was not")
+        self.assertEqual(len(entries(old)), 1, entries(old))
+        self.assertEqual(bridge_windows.make_private(old), "")
+        self.assertEqual(old.read_text(encoding="utf-8"), "kept")
 
 
 class PathSeparator(unittest.TestCase):

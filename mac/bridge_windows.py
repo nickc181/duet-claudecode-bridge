@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import subprocess
+from contextlib import contextmanager
 from ctypes import POINTER, byref, c_int, c_long, c_size_t, c_ulong, c_void_p, sizeof
 from ctypes.wintypes import BOOL, DWORD, HANDLE, LPCWSTR
 from functools import lru_cache
@@ -13,6 +14,7 @@ from pathlib import Path
 
 INVALID_HANDLE = c_void_p(-1).value
 SHARING_VIOLATION = 32
+FILE_EXISTS = 80
 STILL_ACTIVE = 259
 NO_SUCH_PROCESS = 0xC000000B  # STATUS_INVALID_CID
 CREATE_SUSPENDED = 0x4
@@ -64,17 +66,20 @@ def _read(process: int, address: int, size: int) -> bytes:
     return out.raw
 
 
-def _cwd(process: int) -> str | None:
-    """The working folder in a process's own memory; None for a system process that has none. Windows has no call for it.
+def _cwd(process: int) -> str:
+    """The working folder in a process's own memory. Raises OSError when there is none to read. Windows has no call for it.
     The 64-bit layout: PEB + 0x20 is the process parameters; there, 0x38 is the folder's length and 0x40 its address."""
     basic = (c_void_p * 6)()  # PROCESS_BASIC_INFORMATION; [1] is the PEB
     if _dlls()[1].NtQueryInformationProcess(process, 0, basic, sizeof(basic), None) < 0:
         raise OSError("no basic information")
     if not basic[1]:
-        return None
+        raise OSError("no process parameters")
     parameters = int.from_bytes(_read(process, basic[1] + 0x20, 8), "little")
     text = _read(process, parameters + 0x38, 16)
-    return _read(process, int.from_bytes(text[8:], "little"), int.from_bytes(text[:2], "little")).decode("utf-16-le")
+    cwd = _read(process, int.from_bytes(text[8:], "little"), int.from_bytes(text[:2], "little")).decode("utf-16-le")
+    if not cwd:
+        raise OSError("an empty working folder")
+    return cwd
 
 
 def _program(pid: int) -> str | None:
@@ -113,8 +118,8 @@ def _may_hide(pid: int) -> str:
 
 
 def process_cwds() -> tuple[dict[int, str], list[str]]:
-    """{pid: working folder} of every process that shows it, and _may_hide's reason for each other one that has one.
-    Another user's process cannot be opened; a few of Windows' own open but cannot be read."""
+    """{pid: working folder} of every process that shows it, and _may_hide's reason for each other one that gives one.
+    Another user's process cannot be opened; a few of Windows' own open but cannot be read, or have no folder."""
     if sizeof(c_void_p) != 8:
         raise OSError("this needs a 64-bit Python")
     k, _ = _dlls()
@@ -125,9 +130,7 @@ def process_cwds() -> tuple[dict[int, str], list[str]]:
             unsure.append(_may_hide(pid))
             continue
         try:
-            cwd = _cwd(process)
-            if cwd is not None:
-                found[pid] = cwd
+            found[pid] = _cwd(process)
         except (OSError, UnicodeDecodeError):
             if not k.GetExitCodeProcess(process, byref(code)) or code.value == STILL_ACTIVE:
                 unsure.append(_may_hide(pid))
@@ -259,35 +262,105 @@ def _my_sid() -> str:
     return re.search(r'"(S-1-[0-9-]+)"', out)[1]
 
 
-def _replace_access(path: str, sddl: str) -> None:
-    """Make sddl the whole access list of path, with nothing taken over from its folder."""
+class _SecurityAttributes(ctypes.Structure):
+    _fields_ = [("length", DWORD), ("descriptor", c_void_p), ("inherit", BOOL)]
+
+
+@lru_cache(maxsize=1)
+def _security():
     a, k = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32")
-    convert, get = a.ConvertStringSecurityDescriptorToSecurityDescriptorW, a.GetSecurityDescriptorDacl
-    convert.argtypes, convert.restype = (LPCWSTR, DWORD, POINTER(c_void_p), c_void_p), BOOL
-    get.argtypes, get.restype = (c_void_p, POINTER(BOOL), POINTER(c_void_p), POINTER(BOOL)), BOOL
-    a.SetNamedSecurityInfoW.argtypes = LPCWSTR, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p
-    a.SetNamedSecurityInfoW.restype = DWORD
-    k.LocalFree.argtypes, k.LocalFree.restype = (c_void_p,), c_void_p
-    descriptor, acl, present, default = c_void_p(), c_void_p(), BOOL(), BOOL()
-    if not convert(sddl, 1, byref(descriptor), None):
+    for f, result, *args in (
+            (a.ConvertStringSecurityDescriptorToSecurityDescriptorW, BOOL, LPCWSTR, DWORD, POINTER(c_void_p), c_void_p),
+            (a.ConvertSecurityDescriptorToStringSecurityDescriptorW, BOOL, c_void_p, DWORD, DWORD, POINTER(c_void_p), c_void_p),
+            (a.GetSecurityDescriptorDacl, BOOL, c_void_p, POINTER(BOOL), POINTER(c_void_p), POINTER(BOOL)),
+            (a.GetNamedSecurityInfoW, DWORD, LPCWSTR, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p, POINTER(c_void_p)),
+            (a.SetNamedSecurityInfoW, DWORD, LPCWSTR, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p),
+            (k.LocalFree, c_void_p, c_void_p)):
+        f.restype, f.argtypes = result, args
+    return a, k
+
+
+@contextmanager
+def _descriptor(sddl: str):
+    a, k = _security()
+    d = c_void_p()
+    if not a.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, byref(d), None):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
-        if not get(descriptor, byref(present), byref(acl), byref(default)):
+        yield d
+    finally:
+        k.LocalFree(d)
+
+
+def _text(descriptor: c_void_p) -> str:
+    """The access list of a security descriptor as Windows writes it."""
+    a, k = _security()
+    out = c_void_p()
+    if not a.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 4, byref(out), None):  # 4: the DACL
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return ctypes.wstring_at(out.value)
+    finally:
+        k.LocalFree(out)
+
+
+def _has_access(path: str, sddl: str) -> bool:
+    """True when sddl's entries are the whole access list of path, closed to its folder's (P). Both lists go through
+    Windows' own spelling, which has short names for some accounts."""
+    a, k = _security()
+    with _descriptor(sddl) as d:
+        want = _text(d)
+    d = c_void_p()
+    error = a.GetNamedSecurityInfoW(path, 1, 4, None, None, None, None, byref(d))
+    if error:
+        raise ctypes.WinError(error)
+    try:
+        flags, bracket, entries = _text(d).removeprefix("D:").partition("(")
+    finally:
+        k.LocalFree(d)
+    return bool(bracket) and "P" in flags and entries == want.partition("(")[2]
+
+
+def _create(path: str, sddl: str) -> None:
+    """Make path as an empty file that has sddl's access list from the start; one that exists stays as it is."""
+    k, _ = _dlls()
+    with _descriptor(sddl) as d:
+        attributes = _SecurityAttributes(sizeof(_SecurityAttributes), d, False)
+        h = k.CreateFileW(path, 0x40000000, 7, byref(attributes), 1, 0x80, None)  # GENERIC_WRITE; share all; CREATE_NEW
+        error = ctypes.get_last_error()
+    if h != INVALID_HANDLE:
+        k.CloseHandle(h)
+    elif error != FILE_EXISTS:
+        raise ctypes.WinError(error)
+
+
+def _replace_access(path: str, sddl: str) -> None:
+    """Make sddl the whole access list of path, with nothing taken over from its folder."""
+    a, _ = _security()
+    acl, present, default = c_void_p(), BOOL(), BOOL()
+    with _descriptor(sddl) as d:
+        if not a.GetSecurityDescriptorDacl(d, byref(present), byref(acl), byref(default)):
             raise ctypes.WinError(ctypes.get_last_error())
         if not (present and acl):  # no list at all would mean access for everyone
             raise OSError("no access list")
         error = a.SetNamedSecurityInfoW(path, 1, 0x80000004, None, None, acl, None)  # a file; PROTECTED_DACL | DACL
         if error:
             raise ctypes.WinError(error)
-    finally:
-        k.LocalFree(descriptor)
 
 
-def only_this_user(path: Path) -> str:
-    """Mode 0600: this user is the only one on path's access list. Returns what went wrong, '' when nothing did. The list
-    is replaced, not edited: a folder Python made with mode 0700 hands down entries that icacls /inheritance:r leaves."""
+def make_private(path: Path) -> str:
+    """Mode 0600: this user is the only one on path's access list. Makes the file when it is missing and checks the list
+    each time. Returns what to log, '' when all was well. A wrong list is replaced, not edited: a folder Python made with
+    mode 0700 hands down entries that icacls /inheritance:r leaves."""
+    name = str(path)
     try:
-        _replace_access(str(path), f"D:P(A;;FA;;;{_my_sid()})")
+        sddl = f"D:P(A;;FA;;;{_my_sid()})"
+        _create(name, sddl)
+        if _has_access(name, sddl):
+            return ""
+        _replace_access(name, sddl)
+        if not _has_access(name, sddl):  # a disk without access lists, for one
+            raise OSError("its access list did not change")
     except (OSError, subprocess.SubprocessError, TypeError) as e:
-        return str(e)
-    return ""
+        return f"could not be limited to this user, so others may have access; the next write tries again: {e}"
+    return "its access list was not this user alone; now it is"

@@ -165,13 +165,11 @@ def file_lock(f):
 def open_private(path: Path, flags: int) -> int:
     """os.open for a file only this user may read, made with its folder when missing."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    new = IS_WINDOWS and not path.exists()
-    fd = os.open(path, flags, 0o600)
-    if new:  # Windows ignores the mode
-        why = bridge_windows.only_this_user(path)
-        if why:
-            log(f"{path}: could not be limited to this user, so it keeps its folder's access: {why}")
-    return fd
+    if IS_WINDOWS:  # it ignores the mode
+        note = bridge_windows.make_private(path)
+        if note:
+            log(f"{path}: {note}")
+    return os.open(path, flags, 0o600)
 
 
 def token() -> str:
