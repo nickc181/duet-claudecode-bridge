@@ -23,7 +23,11 @@
   session, and a first-turn approval, with its scope rules, stayed active. A turn whose approvals differ from the last
   launch is now resumed with its own flags. Claude Code answers that with a copy, so such a turn, and the one after it,
   each get a new row in `claude agents`; replaced rows are removed when the session closes. A session from before this
-  change is refreshed once. Needs a Claude Code with `--system-prompt-snapshot` (checked: 2.1.354).
+  change is refreshed once. Needs a Claude Code with `--system-prompt-snapshot` (checked: 2.1.354). The runner looks for
+  it at start; without it, it logs one error and refuses only the follow-up turns that need it, with the reason.
+- A text block is also refused when a field is repeated, when a line of it is over 5,000 characters, right under a quoted
+  line with no empty line between, and after a code fence when the fences in the message do not pair up. Reading a message
+  takes linear time. The prompt names at most 5 refused text blocks and counts the rest.
 - The turn's prompt names only the reason for a rejected text block; what the block says stays in the log.
 
 ### Additions

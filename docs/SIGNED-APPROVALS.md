@@ -32,6 +32,9 @@ Set per policy in `[default.approval]`, or per workspace in `[workspace.<ws>.app
 | `signed` | verified tokens only; text blocks are logged as rejected |
 | `both` | either; the turn's prompt marks which kind each one was |
 
+Use `mode = "signed"` wherever Duet forwards outside text (mail, web pages, issues) to a work session: putting such text
+in a code fence or a quote does not make it safe, because a hostile text can close the fence and write its own block.
+
 ## Set it up
 
 Worker side (in `worker/`):
