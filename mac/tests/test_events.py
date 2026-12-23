@@ -4,6 +4,10 @@ streaks, rules, dedupe, cooldown, rate limits, kill switch, wakes, the gh allow-
 Run: python3 -m unittest discover -s mac/tests -v
 """
 import json
+import subprocess
+import sys
+import threading
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -502,6 +506,36 @@ class ReviewFixes(Base):
         with mock.patch.object(be, "tick", tick):
             be.run_once(cfgfile, self.state)
         self.assertEqual(seen, ["held"])
+
+    def test_another_process_waits_for_the_state_lock(self):
+        """The same with a real second process, on every system. Windows' own waiting lock gives up after ten seconds."""
+        cfgfile, got = self.dir / "events.toml", self.dir / "got"
+        cfgfile.write_text("[sources.github_runs]\nenabled = false\n[sources.github_merged_prs]\nenabled = false\n")
+        code = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import bridge_events as be\n"
+                "print('up', flush=True)\nwith be.state_lock(Path(sys.argv[2])): Path(sys.argv[3]).touch()")
+        others = []
+
+        def tick(*a, **k):
+            other = subprocess.Popen([sys.executable, "-c", code, str(Path(be.__file__).parent), str(self.state), str(got)],
+                                     stdout=subprocess.PIPE)
+            others.append(other)
+            late = threading.Timer(60, other.kill)  # then the line below is empty
+            late.start()
+            self.assertEqual(other.stdout.readline().strip(), b"up")
+            late.cancel()
+            time.sleep(12 if sys.platform == "win32" else 0.5)
+            self.assertIsNone(other.poll(), "it still waits")
+            self.assertFalse(got.exists())
+            return []
+        try:
+            with mock.patch.object(be, "tick", tick):
+                be.run_once(cfgfile, self.state)
+            others[0].communicate(timeout=30)
+            self.assertEqual((others[0].returncode, got.exists()), (0, True))
+        finally:
+            for other in others:
+                other.kill()
+                other.communicate()
 
     # SHOULD 5: turns file rotation and bounded reads
     def test_turns_rotate_and_streak_spans_the_rotation(self):

@@ -156,7 +156,11 @@ def trusted_keys(profile: dict) -> dict[str, bytes]:
 def use_nonce(nonce: str, exp: int, now: int) -> None:
     """Single use, across restarts: a file-locked JSON-lines store; entries past their exp are pruned (an expired token
     fails the time check before it gets here, so pruning never re-opens a nonce)."""
-    fd = bridge_common.open_private(NONCE_STORE, os.O_RDWR | os.O_CREAT)
+    try:
+        # Never taken over: whoever owned it could have removed a used nonce.
+        fd = bridge_common.open_private(NONCE_STORE, os.O_RDWR | os.O_CREAT)
+    except bridge_common.NotOurs as e:
+        raise Reject("nonce store may belong to another account") from e
     with os.fdopen(fd, "r+", encoding="utf-8") as f, bridge_common.file_lock(f):
         live = []
         for line in f:
@@ -240,10 +244,10 @@ def _peek(token) -> dict:
         return {}
 
 
-def log(session: dict, m: dict, p: dict, status: str, reason: str = "", detail: str = "") -> None:
+def log(session: dict, m: dict, p: dict, status: str, reason: str = "", detail: str = "") -> bool:
     clean = bridge_approval.clean
     quote = m.get("approval_quote")
-    bridge_approval.record({
+    return bridge_approval.record({
         "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "kind": "signed", "session": session["id"],
         "message": m.get("id"), "kid": p.get("kid"), "source": p.get("src"),
         "action": clean(p["act"], "action") if isinstance(p.get("act"), str) else None,
@@ -291,7 +295,9 @@ def turn(session: dict, messages: list[dict], profile: dict, work: bool, now: in
             log(session, m, p, "rejected", r.reason, r.detail)
             bad.append((p, r.reason))
             continue
-        log(session, m, p, "accepted")
+        if not log(session, m, p, "accepted"):
+            bad.append((p, bridge_approval.NOT_LOGGED))
+            continue
         good.append((p, m["approval_quote"]))
     text_ok, text_bad = bridge_approval.collect(session, messages, profile,
                                                 "text approvals disabled" if mode == "signed" else "")

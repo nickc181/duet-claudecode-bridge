@@ -3,6 +3,7 @@
 duet-bridge.py re-exports everything here with `from bridge_common import *`, so its own functions (and the tests,
 which patch names on the duet-bridge module) see one namespace."""
 import argparse
+import errno
 import json
 import os
 import re
@@ -153,8 +154,22 @@ def file_lock(f):
         finally:
             fcntl.flock(f, fcntl.LOCK_UN)
         return
-    f.seek(0)
-    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+    pause, waited, told = 0.01, 0.0, False
+    while True:  # LK_LOCK would give up after ten seconds
+        f.seek(0)
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            break
+        except OSError as e:
+            if e.errno != errno.EACCES:  # EACCES: another process has it
+                raise
+        time.sleep(pause)
+        waited += pause
+        pause = min(pause * 2, 0.5)
+        if waited >= 10 and not told:
+            name = f.name if isinstance(f.name, str) else "the store of used approvals"  # opened by descriptor: no name
+            log(f"{name}: still waiting for the lock another process holds")
+            told = True
     try:
         yield
     finally:
@@ -162,13 +177,21 @@ def file_lock(f):
         msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def open_private(path: Path, flags: int) -> int:
-    """os.open for a file only this user may read, made with its folder when missing."""
+class NotOurs(OSError):
+    """A private file that another account may own."""
+
+
+def open_private(path: Path, flags: int, take_over: bool = False) -> int:
+    """os.open for a file only this user may read, made with its folder when missing. Windows only: raises NotOurs when
+    another account may own it; take_over makes such a file this user's where possible."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if IS_WINDOWS:  # it ignores the mode
-        note = bridge_windows.make_private(path)
-        if note:
+        fd, notes = bridge_windows.open_private(path, flags, take_over)
+        for note in notes:
             log(f"{path}: {note}")
+        if fd is None:
+            raise NotOurs(f"{path} may belong to another account")
+        return fd
     return os.open(path, flags, 0o600)
 
 

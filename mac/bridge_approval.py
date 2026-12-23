@@ -139,10 +139,18 @@ def parse(body: str) -> list[dict]:
     return blocks
 
 
-def record(entry: dict) -> None:
-    fd = bridge_common.open_private(APPROVALS_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+NOT_LOGGED = "it could not be logged: the approvals log may belong to another account"
+
+
+def record(entry: dict) -> bool:
+    """Log one approval. False when the log may be another account's: nothing is written, and the approval must not count."""
+    try:
+        fd = bridge_common.open_private(APPROVALS_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, take_over=True)
+    except bridge_common.NotOurs:
+        return False
     with os.fdopen(fd, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return True
 
 
 def collect(session: dict, messages: list[dict], o: dict, disabled: str = "") -> tuple[list[dict], list[dict]]:
@@ -157,10 +165,13 @@ def collect(session: dict, messages: list[dict], o: dict, disabled: str = "") ->
             # "#Team-Approvals" and "team-approvals" are the same channel.
             elif b["ok"] and channels is not None and b["channel"].lstrip("#").lower() not in channels:
                 b = {**b, "ok": False, "reason": "channel must be one of: " + ", ".join(channels)}
-            record({"time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "session": session["id"],
-                    "message": m.get("id"), "source": b["source"], "action": b["action"], "quote": b["quote"],
-                    **({"channel": b["channel"]} if b["channel"] else {}),
-                    "status": "accepted" if b["ok"] else "rejected", **({"reason": b["reason"]} if b["reason"] else {})})
+            logged = record({
+                "time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "session": session["id"],
+                "message": m.get("id"), "source": b["source"], "action": b["action"], "quote": b["quote"],
+                **({"channel": b["channel"]} if b["channel"] else {}),
+                "status": "accepted" if b["ok"] else "rejected", **({"reason": b["reason"]} if b["reason"] else {})})
+            if b["ok"] and not logged:
+                b = {**b, "ok": False, "reason": NOT_LOGGED}
             (ok if b["ok"] else bad).append(b)
     return ok, bad
 

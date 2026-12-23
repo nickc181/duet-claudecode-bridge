@@ -5,12 +5,13 @@ Run: python3 -m unittest discover -s mac/tests -v
 import ast
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
-from contextlib import redirect_stderr
+from contextlib import nullcontext, redirect_stderr
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest import mock
@@ -147,6 +148,7 @@ class InUse(unittest.TestCase):
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="duet-in-use-")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
         self.lane = self.dir / "lane"
         (self.lane / "sub").mkdir(parents=True)
         (self.lane / "sub" / "f").write_text("x", encoding="utf-8")
@@ -230,7 +232,8 @@ class InUse(unittest.TestCase):
         k = mock.Mock()
         k.OpenProcess.return_value = None
         device = "\\Device\\HarddiskVolume3\\"
-        files = {"svc.exe": b"MZ..KERNEL32.dll..", "bash.exe": b"MZ..msys-2.0.dll..", "ls.exe": b"MZ..CYGWIN1.DLL.."}
+        files = {"svc.exe": b"MZ..KERNEL32.dll..", "bash.exe": b"MZ..msys-2.0.dll..", "ls.exe": b"MZ..CYGWIN1.DLL..",
+                 "linux": b"\x7fELF.."}
         for name, data in files.items():
             (self.dir / name).write_bytes(data)
         real_open = open
@@ -239,7 +242,7 @@ class InUse(unittest.TestCase):
             self.assertTrue(path.startswith(("\\\\?\\GLOBALROOT" + device, "\\\\?\\GLOBALROOT\\SystemRoot\\")), path)
             return real_open(self.dir / path.rsplit("\\", 1)[1], mode)
         for program, sure in ((device + "svc.exe", True), ("\\SystemRoot\\svc.exe", True), ("", True), (None, True), (device + "bash.exe", False),
-                              (device + "ls.exe", False), (device + "missing.exe", False),
+                              (device + "ls.exe", False), (device + "linux", False), (device + "missing.exe", False),
                               ("\\Device\\Mup\\host\\share\\svc.exe", False), (OSError("hidden"), False)):
             bridge_windows._like_git_bash.cache_clear()
             with mock.patch.object(bridge_windows, "_dlls", return_value=(k, None)), \
@@ -330,34 +333,115 @@ class StopsAndLocks(unittest.TestCase):
             self.assertFalse(bridge_common.hold_runner_lock())
             held[0].close()
 
-    def test_make_private_checks_every_time_and_says_what_it_did(self):
-        want = "D:P(A;;FA;;;S-1-5-21-7)"
-        failed = "^could not be limited to this user.*tries again: "
-        for right, create, replaced, note in (([True], None, 0, "^$"), ([False, True], None, 1, "^its access list was not"),
-                                              ([False, False], None, 1, failed), ([], OSError("denied"), 0, failed + "denied")):
-            with mock.patch.object(bridge_windows, "_my_sid", return_value="S-1-5-21-7"), \
-                    mock.patch.object(bridge_windows, "_create", side_effect=create) as make, \
-                    mock.patch.object(bridge_windows, "_has_access", side_effect=right), \
-                    mock.patch.object(bridge_windows, "_replace_access") as replace:
-                self.assertRegex(bridge_windows.make_private(Path("f")), note)
-            make.assert_called_once_with("f", want)
-            self.assertEqual(replace.call_args_list, [mock.call("f", want)] * replaced)
+    def private(self, ours, right=(), opened=(55,), take=None, take_over=True):
+        """open_private with stand-ins: what _is_ours and _has_access answer in turn, what _open and _take raise."""
+        want = "O:S-1-5-21-7D:P(A;;FA;;;S-1-5-21-7)"
+        with mock.patch.object(bridge_windows, "_my_sid", return_value="S-1-5-21-7"), \
+                mock.patch.object(bridge_windows, "_open", side_effect=opened) as open_, \
+                mock.patch.object(bridge_windows, "_is_ours", side_effect=ours), \
+                mock.patch.object(bridge_windows, "_take", side_effect=take) as taken, \
+                mock.patch.object(bridge_windows, "_has_access", side_effect=right), \
+                mock.patch.object(bridge_windows, "_replace_access") as replace, \
+                mock.patch.object(bridge_windows, "_to_fd", return_value=3) as to_fd, \
+                mock.patch.object(bridge_windows, "close") as close:
+            fd, notes = bridge_windows.open_private(Path("f"), 9, take_over)
+        open_.assert_called_once_with("f", want, take_over)
+        for call in (taken, replace):  # on the open file, not on its path
+            self.assertIn(call.call_args_list, ([], [mock.call(55, want)]))
+        self.assertEqual(to_fd.call_args_list, [] if fd is None else [mock.call(55, 9)])
+        self.assertEqual(close.call_args_list, [mock.call(55)] if fd is None and opened == (55,) else [])
+        return notes, fd, taken.called, replace.called
+
+    def test_open_private_checks_the_access_list_every_time(self):
+        self.assertEqual(self.private([True], [True]), ([], 3, False, False))
+        notes, *rest = self.private([True], [False, True])
+        self.assertEqual((notes, rest), (["its access list was not this user alone; now it is"], [3, False, True]))
+        notes, *rest = self.private([True], [False, False])
+        self.assertRegex(notes[0], "^could not be limited to this user.*tries again: ")
+        self.assertEqual(rest, [3, False, True])
+
+    def test_open_private_takes_over_or_refuses_another_accounts_file(self):
+        notes, *rest = self.private([False, True], [True])
+        self.assertRegex(notes[0], "^WARNING: another account owned it")
+        self.assertEqual((len(notes), rest), (1, [3, True, False]))
+        for how in ({"ours": [False, False]}, {"ours": [False], "take": OSError("denied")}, {"ours": OSError("denied")},
+                    {"ours": [], "opened": OSError("denied")}, {"ours": [False], "take_over": False}):
+            notes, fd, taken, replaced = self.private(**how)
+            self.assertRegex(notes[0], "^WARNING: not used, .*(denied|did not change|does not own it).*remove it$", how)
+            self.assertEqual((len(notes), fd, replaced), (1, None, False), how)
+            self.assertFalse(taken and how.get("take_over") is False)
+
+    def test_opens_with_fewer_rights_when_it_may_not_correct_the_file(self):
+        for take_over, denied, tried in ((True, 0, 1), (True, 2, 3), (False, 1, 2), (True, 9, 3)):
+            k = mock.Mock()
+            k.CreateFileW.side_effect = [bridge_windows.INVALID_HANDLE] * min(denied, 3) + [55]
+            with mock.patch.object(bridge_windows, "_dlls", return_value=(k, None)), \
+                    mock.patch.object(bridge_windows, "_descriptor", lambda _: nullcontext(bridge_windows.c_void_p(1))), \
+                    mock.patch.object(bridge_windows.ctypes, "get_last_error", return_value=5, create=True), \
+                    mock.patch.object(bridge_windows.ctypes, "WinError", OSError, create=True):
+                if denied == 9:
+                    self.assertRaises(OSError, bridge_windows._open, "f", "sddl", take_over)
+                else:
+                    self.assertEqual(bridge_windows._open("f", "sddl", take_over), 55)
+            self.assertEqual(k.CreateFileW.call_count, tried)
+            self.assertEqual(bool(k.CreateFileW.call_args_list[0].args[1] & 0x80000), take_over, "WRITE_OWNER")
+
+    def test_who_counts_as_the_owner(self):
+        for owner, admin, ours in (("O:X", False, True), ("O:Y", True, False), ("O:BA", True, True), ("O:BA", False, False),
+                                   ("", True, False)):
+            shell = SimpleNamespace(IsUserAnAdmin=lambda: admin)
+            with mock.patch.object(bridge_windows, "_now_and_wanted", return_value=(owner, "O:X")), \
+                    mock.patch.object(bridge_windows.ctypes, "WinDLL", return_value=shell, create=True):
+                self.assertEqual(bridge_windows._is_ours(55, "sddl"), ours, (owner, admin))
+
+    def test_an_approval_does_not_count_when_its_file_may_be_another_accounts(self):
+        import bridge_approval
+        import bridge_signed_approval
+        from test_work_guards import BLOCK
+        with mock.patch.object(bridge_common, "IS_WINDOWS", True), mock.patch.object(bridge_common, "log") as log, \
+                mock.patch.object(bridge_windows, "open_private", return_value=(None, ["WARNING: x"])) as opened, \
+                tempfile.TemporaryDirectory() as t, \
+                mock.patch.object(bridge_approval, "APPROVALS_LOG", Path(t) / "log"), \
+                mock.patch.object(bridge_signed_approval, "NONCE_STORE", Path(t) / "nonces"):
+            ok, bad = bridge_approval.collect({"id": "b1"}, [{"id": "m", "body": BLOCK}], {"relayed_approval": True})
+            self.assertEqual((ok, [b["reason"] for b in bad]), ([], [bridge_approval.NOT_LOGGED]))
+            with self.assertRaisesRegex(bridge_signed_approval.Reject, "another account"):
+                bridge_signed_approval.use_nonce("n", 2, 1)
+            self.assertEqual(list(Path(t).iterdir()), [], "nothing written")
+        self.assertEqual(log.call_count, 2)
+        self.assertEqual([c.args[2] for c in opened.call_args_list], [True, False], "only the log may be taken over")
+
+    def test_the_lock_waits_without_fcntl(self):
+        busy = PermissionError(bridge_common.errno.EACCES, "busy")
+        with mock.patch.object(bridge_common, "fcntl", None), mock.patch.object(bridge_common.time, "sleep") as sleep, \
+                mock.patch.object(bridge_common, "log") as log, \
+                mock.patch.object(bridge_common, "msvcrt", create=True) as msvcrt:
+            msvcrt.locking.side_effect = [busy] * 40 + [None, None]
+            with bridge_common.file_lock(mock.Mock()):
+                pauses = [c.args[0] for c in sleep.call_args_list]
+            self.assertEqual((len(pauses), pauses[0], max(pauses)), (40, 0.01, 0.5))
+            log.assert_called_once()  # after about ten of its seventeen seconds
+            self.assertEqual(msvcrt.locking.call_args.args[1:], (msvcrt.LK_UNLCK, 1))
+            msvcrt.locking.side_effect = OSError(bridge_common.errno.EBADF, "bad file")  # no lock will ever come
+            with self.assertRaises(OSError), bridge_common.file_lock(mock.Mock()):
+                self.fail("not locked")
 
     def test_the_whole_access_list_must_match(self):
         a = mock.Mock()
-        a.GetNamedSecurityInfoW.return_value = 0
+        a.GetSecurityInfo.return_value = 0
         want = "D:P(A;;FA;;;LA)"  # Windows' short name for the built-in administrator
         for has, right in ((want, True), ("D:PAI(A;;FA;;;LA)", True), ("D:AI(A;;FA;;;LA)", False), ("D:P", False),
                            ("D:P(A;;FA;;;LA)(A;;FA;;;SY)", False), ("D:P(A;;FR;;;LA)", False), ("D:NO_ACCESS_CONTROL", False)):
             with mock.patch.object(bridge_windows, "_security", return_value=(a, mock.Mock())), \
                     mock.patch.object(bridge_windows, "_text", side_effect=[want, has]):
-                self.assertEqual(bridge_windows._has_access("f", "D:P(A;;FA;;;S-1-5-21-7-500)"), right, has)
+                self.assertEqual(bridge_windows._has_access(55, "D:P(A;;FA;;;S-1-5-21-7-500)"), right, has)
 
     def test_every_open_of_a_private_file_checks_it_on_windows(self):
         for windows, calls in ((True, 2), (False, 0)):
             with tempfile.TemporaryDirectory() as t, mock.patch.object(bridge_common, "IS_WINDOWS", windows), \
                     mock.patch.object(bridge_common, "log") as log, \
-                    mock.patch.object(bridge_windows, "make_private", return_value="note") as private:
+                    mock.patch.object(bridge_windows, "open_private", side_effect=lambda p, flags, take_over: (
+                        os.open(p, flags), ["note"])) as private:
                 for _ in range(2):
                     os.close(bridge_common.open_private(Path(t) / "a" / "f", os.O_WRONLY | os.O_CREAT))
                 self.assertEqual((private.call_count, log.call_count), (calls, calls))
@@ -367,6 +451,7 @@ class StopsAndLocks(unittest.TestCase):
 class RealWindows(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="duet-real-")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
 
     def test_an_ordinary_program_blocks_the_deletion_of_its_working_folder(self):
         """What bridge_windows leaves to held_open: a process it cannot look into."""
@@ -385,21 +470,55 @@ class RealWindows(unittest.TestCase):
         self.assertEqual(bridge_windows.held_open(str(self.dir)), "")
         sub.rmdir()
 
+    def entries(self, path):
+        acl = subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout
+        return [line for line in acl.splitlines() if ":(" in line]
+
+    def write(self, path, text, take_over=False):
+        """open_private's notes, after text went into the file; None when the file was refused."""
+        fd, notes = bridge_windows.open_private(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, take_over)
+        if fd is None:
+            return None
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(text)
+        return notes
+
     def test_private_from_the_start_and_corrected_later(self):
-        def entries(path):
-            acl = subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True).stdout
-            return [line for line in acl.splitlines() if ":(" in line]
         new, old = self.dir / "new", self.dir / "old"
-        bridge_windows._create(str(new), f"D:P(A;;FA;;;{bridge_windows._my_sid()})")
-        self.assertEqual(len(entries(new)), 1, entries(new))
-        self.assertEqual(bridge_windows.make_private(new), "")
-        old.write_text("kept", encoding="utf-8")
+        me = bridge_windows._my_sid()
+        sddl = f"O:{me}D:P(A;;FA;;;{me})"
+        file = bridge_windows._open(str(new), sddl, False)
+        try:
+            self.assertEqual(len(self.entries(new)), 1, self.entries(new))
+            owner, want = bridge_windows._now_and_wanted(file, sddl, bridge_windows.OWNER)
+            self.assertEqual(owner, want)
+            self.assertFalse(bridge_windows._is_ours(file, "O:SY"))
+        finally:
+            bridge_windows.close(file)
+        self.assertEqual((self.write(new, "a\n"), self.write(new, "b\n")), ([], []))
+        self.assertEqual(new.read_text(encoding="utf-8"), "a\nb\n")
+        old.write_text("kept ", encoding="utf-8")
         subprocess.run(["icacls", str(old), "/grant", "*S-1-5-32-545:R"], capture_output=True, check=True)  # Users
-        self.assertGreater(len(entries(old)), 1)
-        self.assertRegex(bridge_windows.make_private(old), "^its access list was not")
-        self.assertEqual(len(entries(old)), 1, entries(old))
-        self.assertEqual(bridge_windows.make_private(old), "")
-        self.assertEqual(old.read_text(encoding="utf-8"), "kept")
+        self.assertGreater(len(self.entries(old)), 1)
+        self.assertEqual(self.write(old, "x"), ["its access list was not this user alone; now it is"])
+        self.assertEqual(len(self.entries(old)), 1, self.entries(old))
+        self.assertEqual(self.write(old, "y"), [])
+        self.assertEqual(old.read_text(encoding="utf-8"), "kept xy")
+
+    def test_a_file_of_another_account(self):
+        path = self.dir / "theirs"
+        path.write_text("theirs ", encoding="utf-8")
+        given = subprocess.run(["icacls", str(path), "/setowner", "*S-1-5-18"], capture_output=True).returncode == 0  # SYSTEM
+        self.assertEqual(given, bool(bridge_windows.ctypes.WinDLL("shell32").IsUserAnAdmin()))
+        if not given:  # only an administrator can give a file away, as on the CI machine
+            return
+        before = self.entries(path)
+        self.assertIsNone(self.write(path, "x"))
+        self.assertEqual((path.read_text(encoding="utf-8"), self.entries(path)), ("theirs ", before), "left as it is")
+        notes = self.write(path, "x", take_over=True)
+        self.assertRegex(notes[0], "^WARNING: another account owned it")
+        self.assertEqual((path.read_text(encoding="utf-8"), len(self.entries(path))), ("theirs x", 1))
+        self.assertEqual(self.write(path, ""), [])
 
 
 class PathSeparator(unittest.TestCase):

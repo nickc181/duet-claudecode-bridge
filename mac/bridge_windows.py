@@ -13,8 +13,8 @@ from functools import lru_cache
 from pathlib import Path
 
 INVALID_HANDLE = c_void_p(-1).value
+ACCESS_DENIED = 5
 SHARING_VIOLATION = 32
-FILE_EXISTS = 80
 STILL_ACTIVE = 259
 NO_SUCH_PROCESS = 0xC000000B  # STATUS_INVALID_CID
 CREATE_SUSPENDED = 0x4
@@ -99,12 +99,13 @@ def _program(pid: int) -> str | None:
 @lru_cache(maxsize=1024)
 def _like_git_bash(program: str) -> bool:
     """True when program is built on MSYS2 or Cygwin, as Git Bash and its tools are: those open their working folder so
-    that it can be deleted, and held_open cannot see it. The program file names the library. Raises OSError when it
-    cannot be read."""
+    that it can be deleted, and held_open cannot see it. The program file names the library. True also for a program
+    that is not a Windows one (no "MZ"; WSL 1 runs Linux ones): nobody promises how it opens its folder. Raises OSError
+    when the file cannot be read."""
     if not re.match(r"\\(Device\\HarddiskVolume\d+|SystemRoot)\\", program, re.I):  # a server's: do not contact it
         raise OSError(f"{program} is not on a local disk")
     with open("\\\\?\\GLOBALROOT" + program, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        return re.search(rb"msys-2\.0\.dll|cygwin1\.dll", data, re.I) is not None
+        return data[:2] != b"MZ" or re.search(rb"msys-2\.0\.dll|cygwin1\.dll", data, re.I) is not None
 
 
 def _may_hide(pid: int) -> str:
@@ -237,9 +238,9 @@ def start_in_job(proc: subprocess.Popen) -> int | None:
     return job
 
 
-def close(job: int | None) -> None:
-    if job:
-        _dlls()[0].CloseHandle(job)
+def close(handle: int | None) -> None:
+    if handle:
+        _dlls()[0].CloseHandle(handle)
 
 
 def kill_tree(proc: subprocess.Popen, job: int | None) -> None:
@@ -273,8 +274,9 @@ def _security():
             (a.ConvertStringSecurityDescriptorToSecurityDescriptorW, BOOL, LPCWSTR, DWORD, POINTER(c_void_p), c_void_p),
             (a.ConvertSecurityDescriptorToStringSecurityDescriptorW, BOOL, c_void_p, DWORD, DWORD, POINTER(c_void_p), c_void_p),
             (a.GetSecurityDescriptorDacl, BOOL, c_void_p, POINTER(BOOL), POINTER(c_void_p), POINTER(BOOL)),
-            (a.GetNamedSecurityInfoW, DWORD, LPCWSTR, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p, POINTER(c_void_p)),
-            (a.SetNamedSecurityInfoW, DWORD, LPCWSTR, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p),
+            (a.GetSecurityDescriptorOwner, BOOL, c_void_p, POINTER(c_void_p), POINTER(BOOL)),
+            (a.GetSecurityInfo, DWORD, HANDLE, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p, POINTER(c_void_p)),
+            (a.SetSecurityInfo, DWORD, HANDLE, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p),
             (k.LocalFree, c_void_p, c_void_p)):
         f.restype, f.argtypes = result, args
     return a, k
@@ -292,11 +294,14 @@ def _descriptor(sddl: str):
         k.LocalFree(d)
 
 
-def _text(descriptor: c_void_p) -> str:
-    """The access list of a security descriptor as Windows writes it."""
+OWNER, ACCESS = 1, 4  # OWNER_SECURITY_INFORMATION, DACL_SECURITY_INFORMATION
+
+
+def _text(descriptor: c_void_p, part: int) -> str:
+    """The owner or the access list of a security descriptor as Windows writes it."""
     a, k = _security()
     out = c_void_p()
-    if not a.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 4, byref(out), None):  # 4: the DACL
+    if not a.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, part, byref(out), None):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         return ctypes.wstring_at(out.value)
@@ -304,38 +309,73 @@ def _text(descriptor: c_void_p) -> str:
         k.LocalFree(out)
 
 
-def _has_access(path: str, sddl: str) -> bool:
-    """True when sddl's entries are the whole access list of path, closed to its folder's (P). Both lists go through
-    Windows' own spelling, which has short names for some accounts."""
+def _now_and_wanted(file: int, sddl: str, part: int) -> tuple[str, str]:
+    """The owner or the access list that an open file has, and the one in sddl. Both go through Windows' own spelling, which has
+    short names for some accounts."""
     a, k = _security()
     with _descriptor(sddl) as d:
-        want = _text(d)
+        want = _text(d, part)
     d = c_void_p()
-    error = a.GetNamedSecurityInfoW(path, 1, 4, None, None, None, None, byref(d))
+    error = a.GetSecurityInfo(file, 1, part, None, None, None, None, byref(d))
     if error:
         raise ctypes.WinError(error)
     try:
-        flags, bracket, entries = _text(d).removeprefix("D:").partition("(")
+        return _text(d, part), want
     finally:
         k.LocalFree(d)
+
+
+def _is_ours(file: int, sddl: str) -> bool:
+    """True when sddl's owner owns the file, or Administrators do and this process is one: Windows may give them what an
+    elevated process makes."""
+    owner, want = _now_and_wanted(file, sddl, OWNER)
+    return bool(want) and (owner == want or owner == "O:BA" and bool(ctypes.WinDLL("shell32").IsUserAnAdmin()))
+
+
+def _take(file: int, sddl: str) -> None:
+    """Make sddl's owner the owner of the file."""
+    a, _ = _security()
+    owner, default = c_void_p(), BOOL()
+    with _descriptor(sddl) as d:
+        if not a.GetSecurityDescriptorOwner(d, byref(owner), byref(default)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        error = a.SetSecurityInfo(file, 1, OWNER, owner, None, None, None)
+        if error:
+            raise ctypes.WinError(error)
+
+
+def _has_access(file: int, sddl: str) -> bool:
+    """True when sddl's entries are the whole access list of the file, closed to its folder's (P)."""
+    now, want = _now_and_wanted(file, sddl, ACCESS)
+    flags, bracket, entries = now.removeprefix("D:").partition("(")
     return bool(bracket) and "P" in flags and entries == want.partition("(")[2]
 
 
-def _create(path: str, sddl: str) -> None:
-    """Make path as an empty file that has sddl's access list from the start; one that exists stays as it is."""
+def _open(path: str, sddl: str, take_over: bool) -> int:
+    """A handle on path to read, write and correct it. A missing file is made in the same step, with sddl's owner and
+    access list from the start."""
     k, _ = _dlls()
+    write_dac, write_owner = 0x40000, 0x80000
     with _descriptor(sddl) as d:
         attributes = _SecurityAttributes(sizeof(_SecurityAttributes), d, False)
-        h = k.CreateFileW(path, 0x40000000, 7, byref(attributes), 1, 0x80, None)  # GENERIC_WRITE; share all; CREATE_NEW
-        error = ctypes.get_last_error()
-    if h != INVALID_HANDLE:
-        k.CloseHandle(h)
-    elif error != FILE_EXISTS:
-        raise ctypes.WinError(error)
+        # A user may lack the right to correct a file and still have the right to use it.
+        for more in (*([write_dac | write_owner] if take_over else []), write_dac, 0):
+            h = k.CreateFileW(path, 0xC0000000 | more, 3, byref(attributes), 4, 0x80, None)  # read, write; both shared; OPEN_ALWAYS
+            if h != INVALID_HANDLE:
+                return h
+            error = ctypes.get_last_error()
+            if error != ACCESS_DENIED:
+                break
+    raise ctypes.WinError(error)
 
 
-def _replace_access(path: str, sddl: str) -> None:
-    """Make sddl the whole access list of path, with nothing taken over from its folder."""
+def _to_fd(file: int, flags: int) -> int:
+    import msvcrt
+    return msvcrt.open_osfhandle(file, flags)
+
+
+def _replace_access(file: int, sddl: str) -> None:
+    """Make sddl the whole access list of the file, with nothing taken over from its folder."""
     a, _ = _security()
     acl, present, default = c_void_p(), BOOL(), BOOL()
     with _descriptor(sddl) as d:
@@ -343,24 +383,46 @@ def _replace_access(path: str, sddl: str) -> None:
             raise ctypes.WinError(ctypes.get_last_error())
         if not (present and acl):  # no list at all would mean access for everyone
             raise OSError("no access list")
-        error = a.SetNamedSecurityInfoW(path, 1, 0x80000004, None, None, acl, None)  # a file; PROTECTED_DACL | DACL
+        error = a.SetSecurityInfo(file, 1, 0x80000004, None, None, acl, None)  # a file; PROTECTED_DACL | DACL
         if error:
             raise ctypes.WinError(error)
 
 
-def make_private(path: Path) -> str:
-    """Mode 0600: this user is the only one on path's access list. Makes the file when it is missing and checks the list
-    each time. Returns what to log, '' when all was well. A wrong list is replaced, not edited: a folder Python made with
-    mode 0700 hands down entries that icacls /inheritance:r leaves."""
-    name = str(path)
+def _make_private(file: int, sddl: str, take_over: bool) -> list[str]:
+    """Check an open file's owner and access list, and correct them. Returns what to log. Raises OSError when another
+    account may own the file: that account can change the list at will."""
+    notes = []
+    if not _is_ours(file, sddl):
+        if not take_over:
+            raise OSError("this user does not own it")
+        _take(file, sddl)
+        if not _is_ours(file, sddl):
+            raise OSError("its owner did not change")
+        notes.append("WARNING: another account owned it and may have written in it; now this user owns it")
+    try:  # Replaced, not edited: a folder Python made with mode 0700 hands down entries that icacls /inheritance:r leaves.
+        if not _has_access(file, sddl):
+            _replace_access(file, sddl)
+            if not _has_access(file, sddl):
+                raise OSError("its access list did not change")
+            notes.append("its access list was not this user alone; now it is")
+    except OSError as e:
+        notes.append(f"could not be limited to this user, so others may have access; the next write tries again: {e}")
+    return notes
+
+
+def open_private(path: Path, flags: int, take_over: bool) -> tuple[int | None, list[str]]:
+    """os.open with mode 0600: this user owns the file and is the only one on its access list. Everything is checked on
+    the open file itself, so nobody can swap it in between. Returns the descriptor, None when the file must not be used,
+    and what to log. take_over: make another account's file this user's; without it such a file is left as it is."""
+    file = None
     try:
-        sddl = f"D:P(A;;FA;;;{_my_sid()})"
-        _create(name, sddl)
-        if _has_access(name, sddl):
-            return ""
-        _replace_access(name, sddl)
-        if not _has_access(name, sddl):  # a disk without access lists, for one
-            raise OSError("its access list did not change")
+        me = _my_sid()
+        sddl = f"O:{me}D:P(A;;FA;;;{me})"
+        file = _open(str(path), sddl, take_over)
+        notes = _make_private(file, sddl, take_over)
+        return _to_fd(file, flags), notes
     except (OSError, subprocess.SubprocessError, TypeError) as e:
-        return f"could not be limited to this user, so others may have access; the next write tries again: {e}"
-    return "its access list was not this user alone; now it is"
+        if file is not None:
+            close(file)
+        return None, [f"WARNING: not used, because it is not certain that this user owns it: {e}. Approvals that need it do "
+                      "not count. Fix that cause or, if another account owns the file, find out why and remove it"]

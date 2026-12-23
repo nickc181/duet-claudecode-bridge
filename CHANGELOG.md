@@ -25,7 +25,10 @@
   process, and a program whose parent has ended can stay.
 - Windows: approval files have only your user on their access list, from the moment they are made. The runner checks the
   list at every write, corrects and logs a wrong one (files made before this version too), and tries again next time if
-  that fails.
+  that fails. It also takes over an approvals log that another account owns, but never the store of used
+  approvals. A file that may still be another account's is not used, and approvals that need it do not count.
+- Windows: the lock around the event state and the store of used approvals waits as long as needed, as on macOS. Before,
+  it failed after ten seconds; now the runner logs that it is waiting.
 - Windows: `duet-delete-branch` is checked out with the line ends Bash needs. The runner does not start it: Claude Code's
   own shell does, which must be Git Bash for this script.
 - `restart-runner.py`, and `fleet.py` install, uninstall and status, say they are macOS only and stop on other systems.
