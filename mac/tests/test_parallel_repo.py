@@ -200,6 +200,43 @@ class AutoWorktree(Parallel):
         self.take(turn("s2", f"more {self.repo}", turns=1))
         self.assertEqual(db.CHECKOUT_OF, {"s2": str(self.lanes / "proj" / "s2")})
 
+    def test_a_worktree_that_cannot_be_used_is_logged(self):
+        self.auto()
+        self.take(turn("s1", f"fix {self.repo}"))
+        self.take(turn("s2", f"fix {self.repo}"))
+        self.finish("s1")
+        self.finish("s2")
+        lane, real = self.lanes / "proj" / "s2", os.stat
+
+        def denied(path, *a, **kw):
+            if str(path).startswith(str(self.lanes)):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *a, **kw)
+        root = bridge_lanes.git_root
+        for why, broken in (
+                ("Permission denied", (mock.patch.object(bridge_lanes.os, "stat", denied),
+                                       mock.patch.object(bridge_lanes, "on_disk", return_value=False))),
+                (f"git finds no repository there, not {self.repo}",
+                 (mock.patch.object(bridge_lanes, "git_root", lambda p: None if p == lane else root(p)),))):
+            with self.subTest(why):
+                self.logs.clear()
+                for p in broken:
+                    p.start()
+                try:
+                    self.take(turn("s2", f"more {self.repo}", turns=1))
+                finally:
+                    for p in broken:
+                        p.stop()
+                self.assertEqual((db.CHECKOUT_OF, self.parked()), ({"s2": str(self.repo)}, []))
+                self.assertEqual(self.logs, [f"turn s2: cannot use its worktree {lane} ({why}); falling back to the checkout "
+                                             "its task names"])
+                self.finish("s2")
+        self.logs.clear()
+        self.take(turn("s2", f"more {self.repo}", turns=1))
+        self.take(turn("s5", f"more {self.repo}", turns=1))  # never had one
+        self.assertEqual(db.CHECKOUT_OF, {"s2": str(lane), "s5": str(self.repo)})
+        self.assertEqual(self.logs, [])
+
     def test_named_worktree_already_held_queues(self):
         self.auto()
         self.take(turn("s1", f"in {self.wt['a']}"))

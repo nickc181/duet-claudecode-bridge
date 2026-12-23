@@ -147,7 +147,11 @@ class PathsInText(unittest.TestCase):
                      ("fix `{}Ann Lee/my app`, please", "Ann Lee/my app"), ("'{}Ann Lee/my app/x.py' is broken", "Ann Lee/my app"),
                      ("{}Ann Lee/my app/not there yet/x y.py", "Ann Lee/my app"), ("In {}Ann Lee/my app, fix it.", "Ann Lee/my app"),
                      ("{}Ann is a folder too", "Ann"), ("({}tools (x86)/a b)", "tools (x86)"), ('"{}O\'Brien x/f"', "O'Brien x"),
-                     ("{}plain and {}Ann Lee/my app", "plain"), ('"{}plain is broken" {}Ann', "Ann"), ("'{}plain is broken", "plain"),
+                     ("{}plain and {}Ann Lee/my app", "plain"), ('"{}plain is broken" {}Ann', "plain"), ('"{}Ann Lee/my app is broken"', "Ann Lee/my app"),
+                     ('"{}plain new/x.py" {}Ann', "Ann"), ('"{}plain/new file.py"', "plain"), ('"{}Ann Lee/my app new/x"', None),
+                     ('"{}plain/ is broken"', "plain"), ("{}plain see src/.. for more", "plain"),
+                     ('"{}plain see src/.. for more"', "plain"), ("{}plain see src/... more", "plain"),
+                     ("'{}plain is broken", "plain"),
                      ('"{}Ann Leeson/new"', None), ('"{}Ann Lee/none yet/a b" {}plain', "plain"),
                      ("{}plain see src/../../Ann Lee/my app", "plain"), ('"{}plain see/../Ann Lee/my app"', "plain"),
                      ("'{}O'Brien x/f'", "O'Brien x"), ("{}plain\nAnn Lee", "plain"),
@@ -214,6 +218,35 @@ class PathsInText(unittest.TestCase):
                     (home / "locked").chmod(0o700)
         self.assertTrue(denied)
 
+    def test_a_workspace_that_may_not_be_looked_at_counts_as_missing(self):
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "ws").mkdir()
+            with mock.patch.dict(bridge_common.CFG, {"workspaces": {"a": f"{t}/ws", "b": f"{t}/none"}}):
+                self.assertEqual((bridge_common.workspace_dir("a"), bridge_common.workspace_dir("b")), (Path(t) / "ws", None))
+                with mock.patch.object(bridge_common.Path, "is_dir", side_effect=PermissionError(13, "denied")):
+                    self.assertIsNone(bridge_common.workspace_dir("a"))
+                if sys.platform != "win32":  # chmod only makes a folder read-only there
+                    Path(t).chmod(0)
+                    try:
+                        self.assertIsNone(bridge_common.workspace_dir("a"))
+                    finally:
+                        Path(t).chmod(0o700)
+
+    def test_a_worktree_that_may_not_be_looked_at_counts_as_missing(self):
+        with tempfile.TemporaryDirectory() as t:
+            lanes = Path(t)
+            (lanes / "app" / "s1").mkdir(parents=True)
+            with mock.patch.object(bridge_lanes, "LANES", lanes), \
+                    mock.patch.object(bridge_lanes, "git_root", return_value="/code/app") as root:
+                self.assertEqual(bridge_lanes.existing("/code/app", "s1", self.fail), str(lanes / "app" / "s1"))
+                root.reset_mock()
+                with mock.patch.object(bridge_lanes.Path, "is_dir", side_effect=PermissionError(13, "denied")), \
+                        mock.patch.object(bridge_lanes.Path, "glob", return_value=[lanes / "app" / "s1"]):
+                    self.assertIsNone(bridge_lanes.existing("/code/app", "s1", self.fail))
+                    bridge_lanes.sweep({"s1"}, set(), self.fail)
+                root.assert_not_called()
+            self.assertTrue((lanes / "app" / "s1").is_dir())
+
     def test_looks_at_the_disk_for_spaces_are_limited(self):
         with tempfile.TemporaryDirectory() as t:
             home, looks = Path(t).resolve(), []
@@ -233,6 +266,16 @@ class PathsInText(unittest.TestCase):
                 looks.clear()
                 bridge_turns.place("~/none a", "FB")
                 self.assertEqual(len([p for p in looks if p.endswith("none a")]), 1, "one spelling, one look")
+
+    def test_never_looks_past_dots(self):
+        """Windows drops the folder before a "..", so C:\\app see src\\.. would exist."""
+        for after in (" for more", "' for more", "` for more"):
+            text, looks = "C:\\app see src\\.." + after, []
+            with self.subTest(after), mock.patch.object(bridge_turns, "on_disk", lambda p: looks.append(p) or p == "C:\\"):
+                path = bridge_turns.windows_path(text, bridge_turns.WINDOWS_PATH_RE.search(text), [99])
+            self.assertEqual(path, "C:\\app")
+            self.assertIn("C:\\app see src", looks)
+            self.assertEqual([p for p in looks if ".." in p], [])
 
     def test_a_missing_drive_is_looked_at_once(self):
         text = "Q:\\a b c d e"

@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 import bridge_windows
-from bridge_common import CFG
+from bridge_common import CFG, on_disk
 from bridge_turns import git_root
 
 # Where automatic worktrees go (config.toml lanes_dir).
@@ -42,10 +42,22 @@ def path_for(repo: str, sid: str) -> Path:
     return LANES / Path(repo).name / sid
 
 
-def existing(repo: str, sid: str) -> str | None:
-    """The automatic worktree this session already has in repo, or None."""
+def existing(repo: str, sid: str, log) -> str | None:
+    """The automatic worktree this session already has in repo, or None. Logged when there may be one that cannot be used:
+    the turn then runs where its task says, without the work in that worktree."""
     d = path_for(repo, sid)
-    return str(d) if d.is_dir() and git_root(d) == repo else None
+    root = git_root(d) if on_disk(d, "is_dir") else None
+    if root == repo:
+        return str(d)
+    try:
+        os.stat(d / ".git")  # not Path.exists: that hides the reason
+        why = f"git finds {root or 'no repository'} there, not {repo}"
+    except (FileNotFoundError, NotADirectoryError):
+        return None  # it has none
+    except OSError as e:
+        why = e.strerror or str(e)
+    log(f"turn {sid}: cannot use its worktree {d} ({why}); falling back to the checkout its task names")
+    return None
 
 
 def allowed(repo: str, repos: list[str]) -> bool:
@@ -157,7 +169,7 @@ def sweep(ended: set[str], active: set[str], log) -> None:
     """Remove the automatic worktrees of ended sessions that hold nothing; leave and log the rest."""
     for d in LANES.glob("*/*"):
         sid = d.name
-        if sid not in ended or sid in active or not d.is_dir():
+        if sid not in ended or sid in active or not on_disk(d, "is_dir"):
             continue
         repo = git_root(d)
         why = _keep_reason(d, repo) if repo and Path(repo) != d else "not a git worktree"

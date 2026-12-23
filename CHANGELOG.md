@@ -18,10 +18,14 @@
   session's start line was misread and some characters stopped a turn. Policy `path` entries are joined with `;` there.
 - Windows: a task that names `C:\code\my-project` (or `C:/...`) runs under that repo's checkout; before, only `/` and `~/`
   paths were seen, so such turns queued behind each other. The fleet view matches Windows folders to their workspaces.
-  A path with spaces counts too: in quotes as a whole, without quotes as far as it exists on the disk, but not past a
-  `..` that follows a space.
+  A path with spaces counts too: in quotes as a whole, except for words after its last name that are not on the disk;
+  without quotes as far as it exists on the disk. Both stop before a `..` folder, also when a space,
+  a quote or a backtick follows it.
 - A task that names a path in a folder the runner may not look into, or a name that is too long, no longer stops the
-  runner; the path counts as not found. This happened on every system, macOS too, with Python 3.11 to 3.13.
+  runner, nor does a workspace or an automatic worktree in such a folder; the path counts as not
+  found. This happened on every system, macOS too, with Python 3.11 to 3.13.
+- When a session's automatic worktree cannot be looked at or used, its turn still falls back to the checkout its task names,
+  and the log now names the session, the folder and the reason.
 - Windows: automatic worktrees of ended sessions are removed, unless a process works in one or holds something in it open;
   when that cannot be told, the worktree stays. A second runner with the same `runner_id` refuses to start.
 - Windows: a read-only run that times out takes the programs it started with it (a job object). Where no job can be made,

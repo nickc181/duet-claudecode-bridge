@@ -19,7 +19,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from bridge_common import BG_APPROVALS, BG_MAP, _log_lock
+from bridge_common import BG_APPROVALS, BG_MAP, _log_lock, on_disk
 
 IS_WINDOWS = sys.platform == "win32"
 # An absolute or ~ path: starts after whitespace, a quote, a bracket or the line start, ends at whitespace or a quote.
@@ -181,19 +181,11 @@ def on_a_drive(raw: str, drive: str) -> str | None:
     return full if re.fullmatch("[A-Za-z]:", ntpath.splitdrive(full)[0]) else None
 
 
-def on_disk(path: Path | str, check: str = "exists") -> bool:
-    """Path.exists, or is_file or is_dir, where a path that cannot be looked at counts as missing. Python 3.11 to 3.13 raise
-    for one in a folder this user may not enter, and for a name that is too long."""
-    try:
-        return getattr(Path(path), check)()
-    except OSError:
-        return False
-
-
 def windows_path(text: str, m: re.Match, looks: list[int]) -> str | None:
     """The path that starts at match m of WINDOWS_PATH_RE, or None for one that must not be looked up. The match ends at a
-    space, but many Windows folders have one (C:\\Users\\Ann Lee). A path in quotes is all that is in them. Without quotes,
-    read on in the line and take the longest part that exists on the disk; when no longer part does, the match itself.
+    space, but many Windows folders have one (C:\\Users\\Ann Lee). Without quotes, read on in the line and take the longest
+    part that exists on the disk; when no longer part does, the match itself. A path in quotes is all that is in them, but
+    words after its last name may be a sentence ("C:\\code\\x is broken"), so there too the longest part that exists counts.
     Never read on past a "..": Windows drops the folder before it unseen, so any words there would do.
     looks[0] is how many more times this message may look at the disk for that."""
     def full(raw: str) -> str | None:  # ~ is the user's own folder, wherever that is
@@ -216,17 +208,17 @@ def windows_path(text: str, m: re.Match, looks: list[int]) -> str | None:
     if closing:
         rest = rest[:closing.start()]
     name = rest[:2] + re.split(r'[\r\n<>"|?*:]', rest[2:], maxsplit=1)[0]  # no name on Windows has one of these
-    plain = re.split(r"[\\/]\s*\.\.[\s.]*(?:[\\/]|$)", name, maxsplit=1)[0]
-    if closing and plain == rest and looks[0] > 0:
-        return found(rest) or full(rest)
-    ends = [i.start() for i in re.finditer(r"[\s\\/'`]|$", plain) if i.start() > len(m.group(1))]
+    plain = re.split(r"[\\/]\s*\.\.(?=[\s.\\/'`]|$)", name, maxsplit=1)[0]
+    whole = closing and plain == rest and looks[0] > 0
+    least = max(len(m.group(1)), rest.rfind("\\") + 1, rest.rfind("/") + 1) if whole else len(m.group(1)) + 1
+    ends = [i.start() for i in re.finditer(r"[\s\\/'`]|$", plain) if i.start() >= least]
     for end in reversed(ends):
         if looks[0] <= 0:
             break
         path = found(plain[:end])
         if path:
             return path
-    return first
+    return full(rest) if whole else first
 
 
 def place(text: str, fallback: str) -> tuple[str, str, bool]:

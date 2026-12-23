@@ -224,12 +224,21 @@ def expand(value: str) -> str:
     return str(Path(value).expanduser()) if value.startswith("~") else value
 
 
+def on_disk(path: Path | str, check: str = "exists") -> bool:
+    """Path.exists, or is_file or is_dir, where a path that cannot be looked at counts as missing. Python 3.11 to 3.13 raise
+    for one in a folder this user may not enter, and for a name that is too long."""
+    try:
+        return getattr(Path(path), check)()
+    except OSError:
+        return False
+
+
 def workspace_dir(name: str) -> Path | None:
     raw = CFG.get("workspaces", {}).get(name)
     if raw is None:
         return None
     path = Path(raw).expanduser()
-    return path if path.is_dir() else None
+    return path if on_disk(path, "is_dir") else None
 
 
 _SHA: list[str] = []

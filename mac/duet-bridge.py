@@ -528,7 +528,7 @@ def take_turn(pool: ThreadPoolExecutor, running: dict, turn: dict) -> None:
     why = "its session runs an auto-turn" if same else ""
     if kind == "work":
         s["repo"], s["checkout"], named = turn_place(turn)
-        s["checkout"] = bridge_lanes.existing(s["repo"], s["id"]) or s["checkout"]
+        s["checkout"] = bridge_lanes.existing(s["repo"], s["id"], log) or s["checkout"]
         taken = set(CHECKOUT_OF.values()) | {checkout_of(t["session"]) for t in PARKED}
         if not why and s["checkout"] in taken:
             lane = None
