@@ -18,6 +18,10 @@
   session's start line was misread and some characters stopped a turn. Policy `path` entries are joined with `;` there.
 - Windows: a task that names `C:\code\my-project` (or `C:/...`) runs under that repo's checkout; before, only `/` and `~/`
   paths were seen, so such turns queued behind each other. The fleet view matches Windows folders to their workspaces.
+  A path with spaces counts too: in quotes as a whole, without quotes as far as it exists on the disk, but not past a
+  `..` that follows a space.
+- A task that names a path in a folder the runner may not look into, or a name that is too long, no longer stops the
+  runner; the path counts as not found. This happened on every system, macOS too, with Python 3.11 to 3.13.
 - Windows: automatic worktrees of ended sessions are removed, unless a process works in one or holds something in it open;
   when that cannot be told, the worktree stays. A second runner with the same `runner_id` refuses to start.
 - Windows: a read-only run that times out takes the programs it started with it (a job object). Where no job can be made,
@@ -26,7 +30,7 @@
 - Windows: approval files have only your user on their access list, from the moment they are made. The runner checks the
   list at every write, corrects and logs a wrong one (files made before this version too), and tries again next time if
   that fails. It also takes over an approvals log that another account owns, but never the store of used
-  approvals. A file that may still be another account's is not used, and approvals that need it do not count.
+  approvals, which it also refuses when its list cannot be corrected. A file that may still be another account's is not used, and approvals that need it do not count.
 - Windows: the lock around the event state and the store of used approvals waits as long as needed, as on macOS. Before,
   it failed after ten seconds; now the runner logs that it is waiting.
 - Windows: `duet-delete-branch` is checked out with the line ends Bash needs. The runner does not start it: Claude Code's

@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s mac/tests -v
 """
 import ast
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -22,6 +23,7 @@ import test_restart
 
 import bridge_common
 import bridge_lanes
+import bridge_signed_approval
 import bridge_turns
 import bridge_windows
 
@@ -129,6 +131,115 @@ class PathsInText(unittest.TestCase):
         looked = [p.removeprefix("./") for p in seen + [str(c.args[0]) for c in locate.call_args_list]]  # ./C:/x off Windows
         self.assertTrue(looked)
         self.assertEqual([p for p in looked if not p.startswith("C:")], [])
+
+    def test_a_windows_path_with_spaces_goes_as_far_as_it_exists(self):
+        """On a real disk, on every system: ~ stands for a temp folder here. Windows also tries the drive letter."""
+        with tempfile.TemporaryDirectory() as t:
+            home = Path(t).resolve()
+            for repo in ("Ann Lee/my app", "Ann", "tools (x86)", "O'Brien x", "plain"):
+                (home / repo / ".git").mkdir(parents=True)
+            (home / "Ann Lee" / "my app" / "src dir").mkdir()
+
+            def locate(p):
+                top = next((q for q in (p, *p.parents) if (q / ".git").exists()), None)
+                return top and (str(top), str(top))
+            cases = (("Repo: {}Ann Lee/my app", "Ann Lee/my app"), ('open "{}Ann Lee/my app/src dir/new file.py" now', "Ann Lee/my app"),
+                     ("fix `{}Ann Lee/my app`, please", "Ann Lee/my app"), ("'{}Ann Lee/my app/x.py' is broken", "Ann Lee/my app"),
+                     ("{}Ann Lee/my app/not there yet/x y.py", "Ann Lee/my app"), ("In {}Ann Lee/my app, fix it.", "Ann Lee/my app"),
+                     ("{}Ann is a folder too", "Ann"), ("({}tools (x86)/a b)", "tools (x86)"), ('"{}O\'Brien x/f"', "O'Brien x"),
+                     ("{}plain and {}Ann Lee/my app", "plain"), ('"{}plain is broken" {}Ann', "Ann"), ("'{}plain is broken", "plain"),
+                     ('"{}Ann Leeson/new"', None), ('"{}Ann Lee/none yet/a b" {}plain', "plain"),
+                     ("{}plain see src/../../Ann Lee/my app", "plain"), ('"{}plain see/../Ann Lee/my app"', "plain"),
+                     ("'{}O'Brien x/f'", "O'Brien x"), ("{}plain\nAnn Lee", "plain"),
+                     ("{}nowhere at all, then {}plain", "plain"), ("{}no such/folder", None))
+            roots = ["~/", "~\\", f"{home}\\"] if sys.platform == "win32" else ["~/"]
+            with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}), \
+                    mock.patch.object(bridge_turns, "IS_WINDOWS", True), \
+                    mock.patch.object(bridge_turns, "PATH_RE", bridge_turns.WINDOWS_PATH_RE), \
+                    mock.patch.object(bridge_turns, "locate", locate):
+                for root in roots:
+                    for text, repo in cases:
+                        found, _, named = bridge_turns.place(text.replace("{}", root), t + "/none")
+                        self.assertEqual((found, named), (str(home / repo), True) if repo else (t + "/none", False), (root, text))
+
+    def test_spaces_do_not_open_the_way_to_a_server(self):
+        seen = []
+
+        def look(path):
+            seen.append(str(path).removeprefix("./"))  # ./C:/x off Windows
+            return seen[-1] in ("C:\\", "C:/")
+        text = (r'"\\h\my share\x" "//h/my share/x" "/\h\my share" "\\?\UNC\h\my share" `\\.\pipe\a b` file://h/a b'
+                '\n' r'"C:\a b\\h\c d" C:\a \\h\my share')
+        with mock.patch.object(bridge_turns, "IS_WINDOWS", True), \
+                mock.patch.object(bridge_turns, "PATH_RE", bridge_turns.WINDOWS_PATH_RE), \
+                mock.patch.object(bridge_turns.os, "getcwd", return_value="C:\\run"), \
+                mock.patch.object(bridge_turns.Path, "exists", look), \
+                mock.patch.object(bridge_turns, "locate", return_value=None):
+            bridge_turns.place(text, "FB")
+        self.assertTrue(any(" b" in p for p in seen), seen)
+        self.assertEqual([p for p in seen if not p.startswith("C:") and p != "."], [])
+
+    def under(self, windows, home):
+        """place's rules for Windows or for macOS and Linux, on every system, with ~ as home."""
+        for p in (mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}),
+                  mock.patch.object(bridge_turns, "IS_WINDOWS", windows),
+                  mock.patch.object(bridge_turns, "PATH_RE",
+                                    bridge_turns.WINDOWS_PATH_RE if windows else bridge_turns.POSIX_PATH_RE),
+                  mock.patch.object(bridge_turns, "locate", lambda p: (str(p),) * 2 if os.path.exists(p / ".git") else None)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_folder_that_may_not_be_looked_into_counts_as_not_found(self):
+        real, denied = Path.exists, []
+
+        def exists(path):  # as Python 3.11 to 3.13 do; later ones answer False themselves
+            if "locked" in path.parts[:-1]:
+                denied.append(path)
+                raise PermissionError(13, "denied", str(path))
+            return real(path)
+        for windows in (True, False):
+            with self.subTest(windows=windows), tempfile.TemporaryDirectory() as t:
+                home = Path(t).resolve()
+                (home / "app" / ".git").mkdir(parents=True)
+                (home / "locked").mkdir()
+                self.under(windows, home)
+                for text in ("~/locked/Bob Smith/x then ~/app", '"~/locked/Bob Smith/x" ~/app', "~/" + "n" * 300 + " ~/app"):
+                    with mock.patch.object(bridge_turns.Path, "exists", exists):
+                        self.assertEqual(bridge_turns.place(text, "FB"), (str(home / "app"),) * 2 + (True,), text[:40])
+                (home / "locked").chmod(0)  # the real thing; Windows only makes it read-only
+                try:
+                    self.assertEqual(bridge_turns.place("~/locked/x ~/app", "FB")[0], str(home / "app"))
+                    self.assertEqual(bridge_turns.place("~/locked/x", str(home / "locked" / "ws"))[2], False)
+                finally:
+                    (home / "locked").chmod(0o700)
+        self.assertTrue(denied)
+
+    def test_looks_at_the_disk_for_spaces_are_limited(self):
+        with tempfile.TemporaryDirectory() as t:
+            home, looks = Path(t).resolve(), []
+            (home / "app" / ".git").mkdir(parents=True)
+            self.under(True, home)
+            real = bridge_turns.on_disk
+
+            def on_disk(path, check="exists"):
+                looks.append(str(path))
+                return real(path, check)
+            with mock.patch.object(bridge_turns, "on_disk", on_disk), mock.patch.object(bridge_turns, "MAX_LOOKS", 100):
+                line = "~/none a b c d e f g h i j k l m n o p q r s t u v w x y z\n"
+                self.assertEqual(bridge_turns.place(line * 20 + "~/app", "FB")[0], str(home / "app"), "still found")
+                extended = [p for p in looks if "none a" in p]
+                self.assertLessEqual(len(extended), 101)
+                self.assertGreater(len(extended), 90)
+                looks.clear()
+                bridge_turns.place("~/none a", "FB")
+                self.assertEqual(len([p for p in looks if p.endswith("none a")]), 1, "one spelling, one look")
+
+    def test_a_missing_drive_is_looked_at_once(self):
+        text = "Q:\\a b c d e"
+        with mock.patch.object(bridge_turns.Path, "exists", return_value=False) as exists:
+            m = bridge_turns.WINDOWS_PATH_RE.search(text)
+            self.assertEqual(bridge_turns.windows_path(text, m, [9]), "Q:\\a")
+        self.assertEqual(exists.call_count, 1)
 
     def test_only_windows_uses_the_windows_pattern(self):
         want = bridge_turns.WINDOWS_PATH_RE if sys.platform == "win32" else bridge_turns.POSIX_PATH_RE
@@ -333,7 +444,7 @@ class StopsAndLocks(unittest.TestCase):
             self.assertFalse(bridge_common.hold_runner_lock())
             held[0].close()
 
-    def private(self, ours, right=(), opened=(55,), take=None, take_over=True):
+    def private(self, ours, right=(), opened=(55,), take=None, take_over=True, fd=(3,)):
         """open_private with stand-ins: what _is_ours and _has_access answer in turn, what _open and _take raise."""
         want = "O:S-1-5-21-7D:P(A;;FA;;;S-1-5-21-7)"
         with mock.patch.object(bridge_windows, "_my_sid", return_value="S-1-5-21-7"), \
@@ -342,13 +453,13 @@ class StopsAndLocks(unittest.TestCase):
                 mock.patch.object(bridge_windows, "_take", side_effect=take) as taken, \
                 mock.patch.object(bridge_windows, "_has_access", side_effect=right), \
                 mock.patch.object(bridge_windows, "_replace_access") as replace, \
-                mock.patch.object(bridge_windows, "_to_fd", return_value=3) as to_fd, \
+                mock.patch.object(bridge_windows, "_to_fd", side_effect=fd) as to_fd, \
                 mock.patch.object(bridge_windows, "close") as close:
             fd, notes = bridge_windows.open_private(Path("f"), 9, take_over)
         open_.assert_called_once_with("f", want, take_over)
         for call in (taken, replace):  # on the open file, not on its path
             self.assertIn(call.call_args_list, ([], [mock.call(55, want)]))
-        self.assertEqual(to_fd.call_args_list, [] if fd is None else [mock.call(55, 9)])
+        self.assertIn(to_fd.call_args_list, ([], [mock.call(55, 9)]) if fd is None else ([mock.call(55, 9)],))
         self.assertEqual(close.call_args_list, [mock.call(55)] if fd is None and opened == (55,) else [])
         return notes, fd, taken.called, replace.called
 
@@ -359,6 +470,9 @@ class StopsAndLocks(unittest.TestCase):
         notes, *rest = self.private([True], [False, False])
         self.assertRegex(notes[0], "^could not be limited to this user.*tries again: ")
         self.assertEqual(rest, [3, False, True])
+        notes, *rest = self.private([True], [False, False], take_over=False)  # the store of used approvals
+        self.assertRegex(notes[0], "^WARNING: not used, .*its access list did not change")
+        self.assertEqual((len(notes), rest), (1, [None, False, True]))
 
     def test_open_private_takes_over_or_refuses_another_accounts_file(self):
         notes, *rest = self.private([False, True], [True])
@@ -370,6 +484,10 @@ class StopsAndLocks(unittest.TestCase):
             self.assertRegex(notes[0], "^WARNING: not used, .*(denied|did not change|does not own it).*remove it$", how)
             self.assertEqual((len(notes), fd, replaced), (1, None, False), how)
             self.assertFalse(taken and how.get("take_over") is False)
+        notes, fd, *_ = self.private([False, True], [True], fd=OSError("no descriptor"))  # refused after the take-over
+        self.assertIsNone(fd)
+        self.assertRegex(notes[0], "^WARNING: another account owned it")
+        self.assertRegex(notes[1], "^WARNING: not used, .*no descriptor")
 
     def test_opens_with_fewer_rights_when_it_may_not_correct_the_file(self):
         for take_over, denied, tried in ((True, 0, 1), (True, 2, 3), (False, 1, 2), (True, 9, 3)):
@@ -396,7 +514,6 @@ class StopsAndLocks(unittest.TestCase):
 
     def test_an_approval_does_not_count_when_its_file_may_be_another_accounts(self):
         import bridge_approval
-        import bridge_signed_approval
         from test_work_guards import BLOCK
         with mock.patch.object(bridge_common, "IS_WINDOWS", True), mock.patch.object(bridge_common, "log") as log, \
                 mock.patch.object(bridge_windows, "open_private", return_value=(None, ["WARNING: x"])) as opened, \
@@ -483,6 +600,11 @@ class RealWindows(unittest.TestCase):
             f.write(text)
         return notes
 
+    def test_knows_its_own_account(self):
+        whoami = Path(os.environ["SystemRoot"]) / "System32" / "whoami.exe"  # Git has another one
+        out = subprocess.run([whoami, "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True).stdout
+        self.assertIn(f'"{bridge_windows._my_sid()}"', out)
+
     def test_private_from_the_start_and_corrected_later(self):
         new, old = self.dir / "new", self.dir / "old"
         me = bridge_windows._my_sid()
@@ -505,15 +627,32 @@ class RealWindows(unittest.TestCase):
         self.assertEqual(self.write(old, "y"), [])
         self.assertEqual(old.read_text(encoding="utf-8"), "kept xy")
 
+    def test_the_store_of_used_approvals(self):
+        store = self.dir / "nonces.jsonl"
+        with mock.patch.object(bridge_signed_approval, "NONCE_STORE", store), mock.patch.object(bridge_common, "log") as log:
+            bridge_signed_approval.use_nonce("first", 5, 1)
+            bridge_signed_approval.use_nonce("second", 9, 1)
+            with self.assertRaisesRegex(bridge_signed_approval.Reject, "nonce reused"):
+                bridge_signed_approval.use_nonce("first", 5, 1)
+            bridge_signed_approval.use_nonce("third", 9, 6)  # read, cut short and written again: the first has expired
+        self.assertEqual([json.loads(x)["nonce"] for x in store.read_text(encoding="utf-8").splitlines()], ["second", "third"])
+        self.assertEqual((len(self.entries(store)), log.called), (1, False))
+        fd, notes = bridge_windows.open_private(store, os.O_RDWR | os.O_CREAT, False)
+        self.addCleanup(os.close, fd)
+        self.assertEqual((notes, os.get_inheritable(fd)), ([], False))
+
     def test_a_file_of_another_account(self):
         path = self.dir / "theirs"
         path.write_text("theirs ", encoding="utf-8")
         given = subprocess.run(["icacls", str(path), "/setowner", "*S-1-5-18"], capture_output=True).returncode == 0  # SYSTEM
         self.assertEqual(given, bool(bridge_windows.ctypes.WinDLL("shell32").IsUserAnAdmin()))
-        if not given:  # only an administrator can give a file away, as on the CI machine
-            return
+        if not given:
+            self.skipTest("needs an administrator")  # only one can give a file away; the CI machine's user is
         before = self.entries(path)
         self.assertIsNone(self.write(path, "x"))
+        with mock.patch.object(bridge_signed_approval, "NONCE_STORE", path), mock.patch.object(bridge_common, "log"), \
+                self.assertRaisesRegex(bridge_signed_approval.Reject, "another account"):
+            bridge_signed_approval.use_nonce("n", 2, 1)
         self.assertEqual((path.read_text(encoding="utf-8"), self.entries(path)), ("theirs ", before), "left as it is")
         notes = self.write(path, "x", take_over=True)
         self.assertRegex(notes[0], "^WARNING: another account owned it")

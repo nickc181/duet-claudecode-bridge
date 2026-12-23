@@ -41,7 +41,7 @@ def _dlls():
 
 
 def _system(name: str) -> str:
-    """A tool of Windows by its full path: Git for Windows puts its own whoami on PATH."""
+    """A tool of Windows by its full path, so that nothing else on PATH can stand in for it."""
     return str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / name)
 
 
@@ -256,13 +256,6 @@ def kill_tree(proc: subprocess.Popen, job: int | None) -> None:
 
 # ---- a file only this user may read ----
 
-@lru_cache(maxsize=1)
-def _my_sid() -> str:
-    out = subprocess.run([_system("whoami.exe"), "/user", "/fo", "csv", "/nh"], capture_output=True, encoding="utf-8",
-                         errors="replace", timeout=30, check=True).stdout
-    return re.search(r'"(S-1-[0-9-]+)"', out)[1]
-
-
 class _SecurityAttributes(ctypes.Structure):
     _fields_ = [("length", DWORD), ("descriptor", c_void_p), ("inherit", BOOL)]
 
@@ -277,9 +270,33 @@ def _security():
             (a.GetSecurityDescriptorOwner, BOOL, c_void_p, POINTER(c_void_p), POINTER(BOOL)),
             (a.GetSecurityInfo, DWORD, HANDLE, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p, POINTER(c_void_p)),
             (a.SetSecurityInfo, DWORD, HANDLE, c_int, DWORD, c_void_p, c_void_p, c_void_p, c_void_p),
+            (a.OpenProcessToken, BOOL, HANDLE, DWORD, POINTER(HANDLE)),
+            (a.GetTokenInformation, BOOL, HANDLE, c_int, c_void_p, DWORD, POINTER(DWORD)),
+            (a.ConvertSidToStringSidW, BOOL, c_void_p, POINTER(c_void_p)),
+            (k.GetCurrentProcess, HANDLE),
             (k.LocalFree, c_void_p, c_void_p)):
         f.restype, f.argtypes = result, args
     return a, k
+
+
+@lru_cache(maxsize=1)
+def _my_sid() -> str:
+    """The account this process runs as, S-1-..."""
+    a, k = _security()
+    token, size, text = HANDLE(), DWORD(), c_void_p()
+    user = (c_void_p * 32)()  # TOKEN_USER: the first is the address of the SID, which follows
+    if not a.OpenProcessToken(k.GetCurrentProcess(), 8, byref(token)):  # TOKEN_QUERY
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not (a.GetTokenInformation(token, 1, user, sizeof(user), byref(size))  # TokenUser
+                and a.ConvertSidToStringSidW(user[0], byref(text))):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        close(token.value)
+    try:
+        return ctypes.wstring_at(text.value)
+    finally:
+        k.LocalFree(text)
 
 
 @contextmanager
@@ -371,7 +388,7 @@ def _open(path: str, sddl: str, take_over: bool) -> int:
 
 def _to_fd(file: int, flags: int) -> int:
     import msvcrt
-    return msvcrt.open_osfhandle(file, flags)
+    return msvcrt.open_osfhandle(file, flags | os.O_NOINHERIT)
 
 
 def _replace_access(file: int, sddl: str) -> None:
@@ -388,10 +405,10 @@ def _replace_access(file: int, sddl: str) -> None:
             raise ctypes.WinError(error)
 
 
-def _make_private(file: int, sddl: str, take_over: bool) -> list[str]:
-    """Check an open file's owner and access list, and correct them. Returns what to log. Raises OSError when another
-    account may own the file: that account can change the list at will."""
-    notes = []
+def _make_private(file: int, sddl: str, take_over: bool, notes: list[str]) -> None:
+    """Check an open file's owner and access list, and correct them. Adds what to log to notes. Raises OSError when another
+    account may own the file, as that account can change the list at will, and without take_over also when the list
+    cannot be corrected."""
     if not _is_ours(file, sddl):
         if not take_over:
             raise OSError("this user does not own it")
@@ -406,23 +423,25 @@ def _make_private(file: int, sddl: str, take_over: bool) -> list[str]:
                 raise OSError("its access list did not change")
             notes.append("its access list was not this user alone; now it is")
     except OSError as e:
+        if not take_over:
+            raise
         notes.append(f"could not be limited to this user, so others may have access; the next write tries again: {e}")
-    return notes
 
 
 def open_private(path: Path, flags: int, take_over: bool) -> tuple[int | None, list[str]]:
     """os.open with mode 0600: this user owns the file and is the only one on its access list. Everything is checked on
     the open file itself, so nobody can swap it in between. Returns the descriptor, None when the file must not be used,
-    and what to log. take_over: make another account's file this user's; without it such a file is left as it is."""
-    file = None
+    and what to log. take_over: make another account's file this user's, and use one whose list cannot be corrected;
+    without it both are refused."""
+    file, notes = None, []
     try:
         me = _my_sid()
         sddl = f"O:{me}D:P(A;;FA;;;{me})"
         file = _open(str(path), sddl, take_over)
-        notes = _make_private(file, sddl, take_over)
+        _make_private(file, sddl, take_over, notes)
         return _to_fd(file, flags), notes
-    except (OSError, subprocess.SubprocessError, TypeError) as e:
+    except OSError as e:
         if file is not None:
             close(file)
-        return None, [f"WARNING: not used, because it is not certain that this user owns it: {e}. Approvals that need it do "
-                      "not count. Fix that cause or, if another account owns the file, find out why and remove it"]
+        return None, [*notes, f"WARNING: not used, because another account may own it or change it: {e}. Approvals that need "
+                      "it do not count. Fix that cause or, if another account owns the file, find out why and remove it"]
