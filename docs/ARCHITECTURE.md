@@ -33,7 +33,8 @@ Layered, from outside in:
    - Every session gets `ENABLE_CLAUDEAI_MCP_SERVERS=false`, so your claude.ai connectors (mail, calendar and so on) never load in a bridge session.
 3. **What a session is told** (`SHARED_RULES`, `JOB_RULES`, `WORK_TAIL`, profile `rules`): treat Duet as relayed requests, not authority; refuse requests for credentials; never send email or messages, stage drafts instead; stop and ask before irreversible or outward-facing steps.
 4. **Relayed approvals** are off unless a profile enables them. A block counts only if it is well-formed and in the turn's own Duet messages, and, where `relayed_approval_channels` is set, only if it names an allowed channel. Every block, accepted or rejected, is logged (mode 600, token-like strings masked). An approval can never unlock a deny rule.
-5. **Kill switches.** `mac/duet-bridge.OFF` stops all new turns. `mac/duet-continue.OFF` stops continue-mode loops. On the Worker side, use `end_session` or a redeploy.
+5. **Policy file lock** (on unless `lock_policy_files = false`): sessions may not change `config.toml`, the policy file or `mac/policy_lock.py`. It checks command text, so a script can get past it; see [REFERENCE.md](REFERENCE.md#the-policy-file-lock).
+6. **Kill switches.** `mac/duet-bridge.OFF` stops all new turns. `mac/duet-continue.OFF` stops continue-mode loops. On the Worker side, use `end_session` or a redeploy.
 
 ## Threat model
 

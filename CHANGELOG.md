@@ -64,6 +64,15 @@
 
 ### Additions
 
+- Policy file lock, on by default: sessions the runner starts may read `config.toml`, the policy file and
+  `mac/policy_lock.py`, but not change them with Claude Code's file tools or with Bash, PowerShell or cmd commands, nor run
+  git commands that rewrite the runner's own checkout. It works on macOS, Linux and Windows, with the paths of your
+  install. It guards against accidental edits, and is not a sandbox against a determined session: scripts and programs that
+  write the files, paths built at runtime, `mac/restart-runner.py`, and windows you open yourself are among what it does
+  not cover. The runner warns at start when Claude Code is older than 2.1.295, which lets a call through if the lock
+  cannot run. If sessions edited these files for you, that now stops; `lock_policy_files = false` in
+  `config.toml` turns the lock off. Open sessions keep their old settings until they end. Details:
+  [docs/REFERENCE.md](docs/REFERENCE.md#the-policy-file-lock).
 - Policy as code (optional): `mac/policy.toml` holds every rule that decides what a session may do and compiles into
   the same flags as the `config.toml` blocks. `policy_file = "policy.toml"` in `config.toml` switches it on; any error
   stops the runner at start. `mac/tools/duet-policy` imports, lints, diffs, explains and tests a policy, and writes the

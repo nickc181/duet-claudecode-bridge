@@ -74,4 +74,6 @@ case = [
 `expect` is `deny` (a deny rule matches), `allow` (an allow rule matches and no deny does) or `unlisted` (no rule: the
 classifier decides in work mode; read mode refuses it).
 
+Sessions may read the policy file but not change it, and no rule in the policy can lift that; see [the policy file lock](REFERENCE.md#the-policy-file-lock).
+
 Signed approvals have their own settings in `[default.approval]`; see [SIGNED-APPROVALS.md](SIGNED-APPROVALS.md).

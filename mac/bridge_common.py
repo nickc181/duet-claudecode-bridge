@@ -27,6 +27,7 @@ from pathlib import Path
 
 import bridge_windows
 import policy
+import policy_lock
 
 try:
     import fcntl
@@ -79,6 +80,9 @@ try:
     policy.overlay(CFG, CONFIG_FILE.parent)
 except policy.PolicyError as _e:
     sys.exit(f"duet-bridge: {_e}")
+# Sessions may read this runner's rule files, not change them (policy_lock.py). Only lock_policy_files = false turns it off.
+LOCKED_FILES = [CONFIG_FILE, CONFIG_FILE.parent / Path(CFG.get("policy_file") or "policy.toml").expanduser(), HERE / "policy_lock.py"]
+LOCK_SETTINGS = {} if CFG.get("lock_policy_files") is False else policy_lock.settings(LOCKED_FILES)
 # Session turns run as background sessions (claude --bg), so they show in your agent view (`claude agents`).
 # --bg picks its own conversation id, so this file maps the bridge's claude_id to it.
 BG_MAP = STATE_DIR / "duet-bg-sessions.json"
@@ -292,8 +296,24 @@ def mcp_config() -> dict:
     return {"mcpServers": servers}
 
 
+def with_lock(args: list[str]) -> list[str]:
+    """The policy file lock, added to the flags' --settings. Here and not in the flags: those hold rules only, the same for
+    every install, and the lock holds this one's paths."""
+    if not LOCK_SETTINGS:
+        return args
+    if "--settings" not in args:
+        args = ["--settings", "{}", *args]
+    i = args.index("--settings") + 1
+    s = json.loads(args[i])
+    rules, hooks = s.setdefault("permissions", {}), s.setdefault("hooks", {})
+    rules["deny"] = [*rules.get("deny", []), *LOCK_SETTINGS["permissions"]["deny"]]
+    hooks["PreToolUse"] = [*hooks.get("PreToolUse", []), *LOCK_SETTINGS["hooks"]["PreToolUse"]]
+    return [*args[:i], json.dumps(s), *args[i + 1:]]
+
+
 def with_mcp(args: list[str]) -> list[str]:
-    """Add the read-only server set when the flags ask for it."""
+    """What every launch adds to the flags: the policy file lock, and the read-only server set when the flags ask for it."""
+    args = with_lock(args)
     if "--strict-mcp-config" not in args:
         return args
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".json", dir=MCP_FILE.parent, delete=False) as f:

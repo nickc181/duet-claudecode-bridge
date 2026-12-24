@@ -219,6 +219,22 @@ def snapshot_supported() -> bool:
     return r.returncode != 0 or "--resume" not in text or SNAPSHOT in text
 
 
+def lock_warning() -> str | None:
+    """What to log at start when the policy file lock (policy_lock.py) may not hold: a Claude Code before 2.1.295 lets a tool
+    call through when the hook cannot run."""
+    if not LOCK_SETTINGS:
+        return None
+    try:
+        r = subprocess.run([CLAUDE, "--version"], capture_output=True, encoding="utf-8", errors="replace", timeout=30)
+        m = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", r.stdout or "") if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        m = None
+    if m and tuple(map(int, m.groups())) >= (2, 1, 295):
+        return None
+    return ((f"this Claude Code is {m[0].strip()}" if m else "could not read Claude Code's version") + ". Before 2.1.295 a tool call "
+            "goes through when the policy file lock cannot run (docs/REFERENCE.md). Update it with `claude update`.")
+
+
 def launch_bg(claude_id: str, name: str, flags: list[str], prompt: str, cwd: Path,
               label: str, approvals: str | None = None) -> tuple[int, str | None, int, str]:
     """Start one turn as a background session. Returns (rc, sid, transcript offset, what claude said); sid None on failure.
@@ -678,6 +694,8 @@ def cmd_serve(_args) -> int:
     if not SNAPSHOT_OK[0]:
         log(f"serve: ERROR: this Claude Code has no {SNAPSHOT} option. Work follow-up turns that change a session's approvals, "
             "or whose background session was closed, will be refused until it is updated (`claude update`).")
+    if warning := lock_warning():
+        log(f"serve: WARNING: {warning}")
     _last_tick[0] = time.time()
     threading.Thread(target=watchdog, daemon=True).start()
     running = reconcile(pool)  # {future: (kind, id)}; kind is work, read or job

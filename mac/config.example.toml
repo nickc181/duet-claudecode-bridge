@@ -9,6 +9,7 @@ timeout_secs = 1800                    # one read-mode job or turn may run this 
 work_timeout_secs = 3600               # one work-mode turn may run this long
 allow_work_mode = true                # false refuses every work-mode turn
 allow_open_on_mac = true              # false logs and skips requests to open a terminal window
+# lock_policy_files = false             # lets sessions change this file and the policy file (docs/REFERENCE.md, policy file lock)
 max_parallel = 2                       # how many sessions and jobs run at the same time
 # max_work_parallel = 2                # of those, how many may be work turns
 # repo_work_max = 3                    # work turns at once in one repo, over all its worktrees (one per checkout)
